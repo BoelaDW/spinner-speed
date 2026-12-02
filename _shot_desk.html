@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1b1713">
+<title>Spinner Tip Speed</title>
+<meta name="description" content="Measure a combat robot spinner's tip speed from its sound, using your phone or laptop microphone.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+html, body { margin: 0; background: var(--bg, #1b1713); }
+body { min-height: 100vh; font-family: "JetBrains Mono", monospace; }
+#wrap { position: relative; width: fit-content; margin: 0 auto; padding: 10px 0 30px; }
+#screen { display: block; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* faint CRT scanlines over the grid */
+#wrap::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0, 0, 0, var(--scan, 0.07)) 2px 3px); }
+#edit { position: absolute; opacity: 0; border: 0; padding: 0; margin: 0; font-size: 16px; background: transparent; color: transparent; caret-color: transparent; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+noscript { color: #e2d4b7; display: block; padding: 20px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="screen" role="application" aria-label="Spinner tip speed meter. Space to listen, F to analyse a file, C to copy the result, T to change theme."></canvas>
+  <input id="edit" type="text" inputmode="decimal" autocomplete="off" aria-label="value">
+  <input id="file" type="file" accept="audio/*,video/*" hidden>
+  <div class="sr" aria-live="polite" id="live"></div>
+</div>
+<noscript>This meter needs JavaScript.</noscript>
+
+<script type="module">
+import { detectFundamental, spectrumDb, track, sustainedMax, fromFrequency, maxRpmFor } from "./dsp.js";
+import { PALETTES } from "./palettes.js";
+import { Term, Dots } from "./term.js";
+
+const $ = (id) => document.getElementById(id);
+const FFT_LIVE = 16384, FFT_TRACK = 8192, HOP = 2048, MAX_SEC = 120;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const touch = matchMedia("(pointer: coarse)").matches;   // phone: tap controls, no key hints, no system keyboard
+const FIELD_DEFS = { dia: ["diameter", "mm", 5], teeth: ["teeth / tips", "", 1], limit: ["tip limit", "m/s", 1],
+  kv: ["motor kv", "", 10], cells: ["battery cells", "S", 1], ratio: ["ratio motor:wpn", "", 0.1] };
+const FIELDS = Object.keys(FIELD_DEFS);
+const state = {
+  band: null, f: null, fSource: "press listen, then spin up", live: null, rec: null, frames: null, sel: null,
+  liveHist: [], lastDb: null, lastBinHz: 1, msg: null,
+  vals: { dia: "300", teeth: "2", limit: "90", kv: "", cells: "", ratio: "", ...store.get("spinner-speed", {}) },
+  theme: "phaeton", edit: null, hover: null,
+  anim: {}, tear: null, theta: 0, boot: 0, toast: null,
+};
+
+// ---------- ascii art ----------
+const BANNER = [
+  "╶┬╴╷╭─╮╭─╮╭─╮╭─╴╭─╴╶┬╮",
+  " │ │├─╯╰─╮├─╯├╴ ├╴  ││",
+  " ╵ ╵╵  ╰─╯╵  ╰─╴╰─╴╶┴╯",
+];
+const DIG = {
+  "0": ["╭──╮", "│  │", "│  │", "│  │", "╰──╯"], "1": [" ╶┐ ", "  │ ", "  │ ", "  │ ", " ╶┴╴"],
+  "2": ["╭──╮", "   │", "╭──╯", "│   ", "╰──╴"], "3": ["╶──╮", "   │", " ╶─┤", "   │", "╶──╯"],
+  "4": ["╷  ╷", "│  │", "╰──┤", "   │", "   ╵"], "5": ["╭──╴", "│   ", "╰──╮", "   │", "╶──╯"],
+  "6": ["╭──╴", "│   ", "├──╮", "│  │", "╰──╯"], "7": ["╶──╮", "   │", "   │", "   │", "   ╵"],
+  "8": ["╭──╮", "│  │", "├──┤", "│  │", "╰──╯"], "9": ["╭──╮", "│  │", "╰──┤", "   │", "╶──╯"],
+  ".": [" ", " ", " ", " ", "▪"], "-": ["    ", "    ", "╶──╴", "    ", "    "],
+};
+const bigText = (s) => [0, 1, 2, 3, 4].map((r) => [...s].map((c) => (DIG[c] || DIG["-"])[r]).join(" "));
+const NOISE = "░▒▓<>/\\|*+#%=~01";
+const SPIN = "|/-\\";
+
+// ---------- values ----------
+const num = (k) => { const v = parseFloat(state.vals[k]); return isFinite(v) && v > 0 ? v : null; };
+const params = () => ({ dia: num("dia") || 300, teeth: Math.max(1, Math.round(num("teeth") || 2)), limit: num("limit") || 90,
+  kv: num("kv"), cells: num("cells"), ratio: num("ratio") || 1 });
+function expectedToothHz() {
+  const p = params();
+  return p.kv && p.cells ? (p.kv * p.cells * 4.2) / p.ratio / 60 * p.teeth : null;
+}
+function searchBand() {
+  if (state.band) return state.band;
+  const e = expectedToothHz();
+  return e ? { lo: Math.max(8, e * 0.15), hi: e * 1.15 } : { lo: 15, hi: 1500 };
+}
+const fmt = (v, d = 0) => (v == null || !isFinite(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }));
+function reading() {
+  if (state.f == null) return null;
+  const p = params(), r = fromFrequency(state.f, p.teeth, p.dia);
+  r.cls = r.tipSpeed > p.limit ? "over" : r.tipSpeed > p.limit * 0.95 ? "near" : "ok";
+  return r;
+}
+const statusColor = (cls) => ({ over: "error", near: "warn", ok: "good" })[cls] || "dim";
+function glitch(name, dur) { if (!reduced) state.anim[name] = { t0: performance.now(), dur }; }
+
+// ---------- terminal ----------
+const T = new Term($("screen"));
+let regions = [], pal = PALETTES.phaeton, now = 0;
+const put = (y, x, s, fg, o) => T.put(y, x, s, fg, o);
+function region(id, y, x, w, h, act) { regions.push({ id, y, x, w, h, act }); }
+function wrap(text, w) {
+  const out = []; let line = "";
+  for (const word of text.split(" ")) {
+    if (line && (line + " " + word).length > w) { out.push(line); line = word; }
+    else line = line ? line + " " + word : word;
+  }
+  if (line) out.push(line);
+  return out;
+}
+function para(y, x, w, text, fg = "dim") { const ls = wrap(text, w); ls.forEach((l, i) => put(y + i, x, l, fg)); return ls.length; }
+
+// art with optional glitch (rows tear sideways + noise) and idle tear
+function art(y, x, lines, fg, o, animName) {
+  const a = state.anim[animName], p = a ? Math.min(1, (now - a.t0) / a.dur) : 1;
+  if (a && p >= 1) delete state.anim[animName];
+  lines.forEach((l, r) => {
+    let off = 0;
+    if (p < 1) off = Math.floor(Math.random() * (Math.round((1 - p) * 7) + 1));
+    if (animName === "banner" && state.tear && r === state.tear.row && now < state.tear.until) off = state.tear.off;
+    [...l].forEach((ch, i) => {
+      if (ch === " ") return;
+      if (p < 1 && Math.random() < (1 - p) * 0.5) put(y + r, x + i + off, NOISE[Math.floor(Math.random() * NOISE.length)], ["primary", "secondary", "tertiary"][Math.floor(Math.random() * 3)]);
+      else put(y + r, x + i + off, ch, fg, o);
+    });
+  });
+}
+// boxed panel with the title cut into the top border
+function panel(y, title, body, titleFg = "primary") {
+  const W = T.cols, inner = W - 4;
+  const h = Math.max(1, body(y + 1, 2, inner));
+  const [tl, tr, bl, br] = pal.round > 0 ? "╭╮╰╯" : "┌┐└┘";
+  put(y, 0, tl + "─" + "─".repeat(W - 3) + tr, "dim");
+  put(y, 2, ` ${title} `, titleFg, { bold: true });
+  for (let r = 1; r <= h; r++) { put(y + r, 0, "│", "dim"); put(y + r, W - 1, "│", "dim"); }
+  put(y + h + 1, 0, bl + "─".repeat(W - 2) + br, "dim");
+  return y + h + 3;
+}
+// stylebook "trailing" chip: label, key, dot
+function chip(y, x, id, label, key, act, fg = "fgv") {
+  if (touch) {   // a plain button: no key hint
+    put(y, x, ` ${label} `, fg === "fgv" ? "fg" : fg, { bg: state.hover === id ? "sel" : "surface", bold: true });
+    region(id, y, x, label.length + 2, 1, act);
+    return label.length + 3;
+  }
+  const hov = state.hover === id, w = label.length + key.length + 1;
+  put(y, x, label, fg, { bg: hov ? "surface" : undefined, bold: fg !== "fgv" });
+  put(y, x + label.length, " " + key, "secondary", { bold: true, bg: hov ? "surface" : undefined });
+  put(y, x + w, " ·", "dim");
+  region(id, y, x, w, 1, act);
+  return w + 3;
+}
+function chips(y, x, w, list) {
+  let cx = x, cy = y;
+  for (const c of list) {
+    const cw = touch ? c[1].length + 3 : c[1].length + c[2].length + 4;
+    if (cx > x && cx + cw > x + w) { cx = x; cy++; }
+    cx += chip(cy, cx, ...c);
+  }
+  return cy - y + 1;
+}
+function btn(y, x, label, id, act) {
+  put(y, x, label, "primary", { bold: true, bg: state.hover === id ? "sel" : "surface" });
+  region(id, y, x, label.length, 1, act);
+}
+// ❯ label · · · · [ − ][  value ][ + ] unit
+function field(y, x, w, id) {
+  const [label, unit] = FIELD_DEFS[id], sel = state.edit === id, v = state.vals[id] || "", VW = 8;
+  const ux = x + w - 3, px = ux - 4, vx = px - VW - 1, mx = vx - 4;
+  put(y, x, sel ? "❯" : " ", "primary", { bold: true });
+  put(y, x + 2, label, sel ? "fg" : "fgv", { bold: sel });
+  for (let i = x + 3 + label.length; i < mx - 1; i += 2) put(y, i, "·", "sel");
+  btn(y, mx, " − ", "dec:" + id, () => stepVal(id, -1));
+  const bg = sel || state.hover === "val:" + id || state.hover === id ? "sel" : "surface";
+  T.bg(y, vx, VW, bg);
+  const ph = { kv: "170", cells: "12", ratio: "1" }[id];
+  const text = (v || (sel ? "" : ph || "")).slice(-(VW - 3));
+  put(y, vx + VW - 2 - text.length - (sel ? 1 : 0), text, v ? "fg" : "dim", { bold: !!v, bg });
+  if (sel && Math.floor(now / 530) % 2 === 0) put(y, vx + VW - 2, "█", "primary", { bg });
+  btn(y, px, " + ", "inc:" + id, () => stepVal(id, 1));
+  put(y, ux, unit, "dim");
+  region(id, y, x, mx - x - 1, 1, () => focusField(id));
+  region("val:" + id, y, vx, VW, 1, () => focusField(id));
+}
+function setVal(id, v) {
+  state.vals[id] = v; store.set("spinner-speed", state.vals);
+  if (state.edit === id && $("edit").value !== v) $("edit").value = v;
+  if (state.rec && ["kv", "cells", "ratio", "teeth"].includes(id)) analyseRecording();
+}
+function stepVal(id, dir) {
+  const step = FIELD_DEFS[id][2], cur = parseFloat(state.vals[id]) || (id === "ratio" ? 1 : 0);
+  let v = Math.max(0, Math.round((cur + dir * step) * 100) / 100);
+  if (step >= 1) v = Math.max(1, Math.round(v));
+  setVal(id, String(v)); state.fresh = false;
+}
+// on-screen keypad: big box-drawn keys, so a phone never needs its own keyboard
+const KEYS = [["7", "8", "9", "del"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], [".", "0", "clear", "done"]];
+function keypad(y0, x, w) {
+  const id = state.edit, [label, unit] = FIELD_DEFS[id];
+  put(y0, x, "editing ", "dim"); put(y0, x + 8, label, "primary", { bold: true });
+  if (unit) put(y0, x + 9 + label.length, `(${unit})`, "dim");
+  const kw = Math.max(7, Math.min(12, Math.floor((w - 3) / 4))), kh = 3, [tl, tr, bl, br] = pal.round > 0 ? "╭╮╰╯" : "┌┐└┘";
+  KEYS.forEach((row, r) => row.forEach((k, c) => {
+    const kx = x + c * (kw + 1), ky = y0 + 1 + r * kh, kid = "key:" + k, hov = state.hover === kid;
+    const done = k === "done", edge = done ? "primary" : hov ? "fgv" : "dim", bg = hov || done ? "surface" : undefined;
+    put(ky, kx, tl + "─".repeat(kw - 2) + tr, edge);
+    put(ky + 1, kx, "│", edge); put(ky + 1, kx + kw - 1, "│", edge);
+    T.bg(ky + 1, kx + 1, kw - 2, bg || "bg");
+    const lx = kx + Math.floor((kw - k.length) / 2);
+    put(ky + 1, lx, k, done ? "primary" : /[0-9.]/.test(k) ? "fg" : "secondary", { bold: true, bg });
+    put(ky + 2, kx, bl + "─".repeat(kw - 2) + br, edge);
+    region(kid, ky, kx, kw, kh, () => keyPress(k));
+  }));
+  return 1 + KEYS.length * kh;
+}
+function keyPress(k) {
+  const id = state.edit; if (!id) return;
+  const cur = state.vals[id] || "";
+  if (/[0-9.]/.test(k)) {
+    const base = state.fresh ? "" : cur;
+    if (k === "." && base.includes(".")) return;
+    setVal(id, (base + k).slice(0, 7));
+    state.fresh = false;
+  } else if (k === "del") { setVal(id, (state.fresh ? "" : cur).slice(0, -1)); state.fresh = false; }
+  else if (k === "clear") { setVal(id, ""); state.fresh = false; }
+  else if (k === "−") stepVal(id, -1);
+  else if (k === "+") stepVal(id, 1);
+  else if (k === "done") return closeEdit();
+  if (!touch) $("edit").focus({ preventScroll: true });
+}
+// big 3-row button for the main action
+function bigButton(y, x, w, id, label, act, color) {
+  const hov = state.hover === id, [tl, tr, bl, br] = pal.round > 0 ? "╭╮╰╯" : "┌┐└┘";
+  put(y, x, tl + "─".repeat(w - 2) + tr, color);
+  put(y + 1, x, "│", color); put(y + 1, x + w - 1, "│", color);
+  T.bg(y + 1, x + 1, w - 2, hov ? "sel" : "surface");
+  put(y + 1, x + Math.floor((w - label.length) / 2), label, color, { bold: true, glow: true, bg: hov ? "sel" : "surface" });
+  put(y + 2, x, bl + "─".repeat(w - 2) + br, color);
+  region(id, y, x, w, 3, act);
+}
+// braille rotor: the weapon spinning, spokes = tips, speed follows the reading
+function rotor(y, x, color) {
+  const W = 11, H = 5, d = new Dots(W, H), ring = new Dots(W, H);
+  const cx = W - 0.5, cy = H * 2 - 0.5, rx = W - 1.5, ry = H * 2 - 1.2, n = params().teeth;
+  for (let a = 0; a < 64; a++) ring.set(cx + Math.cos((a / 64) * 2 * Math.PI) * rx, cy + Math.sin((a / 64) * 2 * Math.PI) * ry);
+  for (let i = 0; i < Math.min(n, 12); i++) {
+    const a = state.theta + (i / n) * 2 * Math.PI;
+    d.line(cx, cy, cx + Math.cos(a) * (rx - 1), cy + Math.sin(a) * (ry - 1));
+  }
+  d.set(cx, cy);
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+    const b = d.cell(c, r) | ring.cell(c, r);
+    if (b) put(y + r, x + c, String.fromCharCode(0x2800 + b), d.cell(c, r) ? color : "dim", { glow: !!d.cell(c, r) });
+  }
+}
+
+// ---------- layout ----------
+function layout() {
+  regions = [];
+  const W = T.cols, p = params(), rd = reading();
+  T.begin(W);
+  // tab bar, like kitty's powerline round tabs
+  const tab = (x, label, fg, bg) => { put(0, x, "◖", bg); put(0, x + 1, label, fg, { bg, bold: true }); put(0, x + 1 + label.length, "◗", bg); return label.length + 3; };
+  const tx = tab(0, " tipspeed ", "bg", "primary");
+  if (W >= 40) tab(tx, ` ${state.theme} `, "fgv", "surface");
+  const clock = new Date().toTimeString().slice(0, 5);
+  put(0, W - clock.length, clock, "dim");
+
+  // header like `hello`: banner + typed-out info
+  art(2, 1, BANNER, "primary", { bold: true, glow: true }, "banner");
+  const wide = W >= 56;
+  const info = ["spinner tip-speed meter", "hear the weapon, get the m/s", `${state.theme} · ${new Date().toDateString().slice(0, 10).toLowerCase()}`];
+  const ix = wide ? 26 : 1, iy = wide ? 2 : 6, typed = reduced ? 999 : Math.max(0, (now - state.boot - 250) / 14);
+  let used = 0;
+  info.forEach((l, i) => { const s = l.slice(0, Math.max(0, Math.floor(typed - used))); used += l.length; put(iy + i, ix, s, i ? "dim" : "fg", { bold: !i }); });
+  let y = wide ? 6 : 10;
+
+  // weapon
+  y = panel(y, "weapon", (y0, x, w) => {
+    const two = w >= 70, cw = two ? Math.floor((w - 3) / 2) : w;
+    ["dia", "teeth", "limit"].forEach((id, i) => field(y0 + i, x, cw, id));
+    let ry = y0, rx = x;
+    if (two) rx = x + cw + 3; else { put(y0 + 3, x, "─ motor cross-check · optional", "dim"); ry = y0 + 4; }
+    ["kv", "cells", "ratio"].forEach((id, i) => field(ry + i, rx, cw, id));
+    let r = (two ? 3 : 7) + 1;
+    if (state.edit) r += keypad(y0 + r, x, Math.min(w, 52)) + 1;
+    else { put(y0 + r, x, touch ? "tap a value to type it, or use − +" : "click a value to type, or use − + / the mouse wheel", "dim"); r += 2; }
+    put(y0 + r, x, "max at this diameter: ", "dim"); put(y0 + r, x + 22, `${fmt(maxRpmFor(p.limit, p.dia))} rpm`, "fg", { bold: true });
+    r += 1;
+    r += para(y0 + r, x, w, "a bar is 2 tips; a disc or drum counts its teeth. motor kv × cells × 4.2 V is the no-load ceiling: the search stops just past it, so a harmonic can't read 2× high.");
+    return r;
+  });
+
+  // reading
+  y = panel(y, "reading", (y0, x, w) => {
+    const txt = rd ? rd.tipSpeed.toFixed(1) : "--.-", big = bigText(txt), bw = big[0].length;
+    art(y0, x, big, rd ? "primary" : "dim", { heavy: true, glow: !!rd }, "digits");
+    put(y0 + 4, x + bw + 2, "m/s", "dim");
+    if (w >= bw + 20) rotor(y0, x + bw + 7, rd ? statusColor(rd.cls) : "dim");
+    let r = 6;
+    const label = rd ? { over: ` OVER ${fmt(p.limit)} m/s `, near: " UNDER · WITHIN 5% ", ok: ` UNDER ${fmt(p.limit)} m/s ` }[rd.cls] : " NO READING ";
+    put(y0 + r, x, label, "bg", { bg: rd ? statusColor(rd.cls) : "dim", bold: true });
+    r += 2;
+    // stylebook "blocks" meter, limit at 80% of the bar
+    const MW = Math.min(40, w - 2), LIM = Math.round(MW / 1.25), v = rd ? rd.tipSpeed : 0;
+    const cells = Math.max(0, Math.min(MW, (v / (p.limit * 1.25)) * MW)), full = Math.floor(cells), part = Math.floor((cells - full) * 8);
+    const mcol = rd ? statusColor(rd.cls) : "dim";
+    for (let i = 0; i < MW; i++) {
+      const ch = i < full ? "█" : i === full && part ? "▏▎▍▌▋▊▉"[part - 1] : "░";
+      put(y0 + r, x + i + (i >= LIM ? 1 : 0), ch, ch === "░" ? "surface" : mcol);
+    }
+    put(y0 + r, x + LIM, "┃", "error");
+    put(y0 + r + 1, x, "0", "dim"); put(y0 + r + 1, x + LIM - 1, `${p.limit}`, "error");
+    r += 3;
+    const b = searchBand();
+    const stats = [["weapon rpm", rd ? fmt(rd.rpm) : "–"], ["tooth-pass tone", rd ? `${fmt(state.f, 1)} Hz` : "–"],
+      ["headroom", rd ? `${p.limit - rd.tipSpeed >= 0 ? "+" : "−"}${fmt(Math.abs(p.limit - rd.tipSpeed), 1)} m/s` : "–"],
+      ["search band", `${fmt(b.lo)}–${fmt(b.hi)} Hz${state.band ? " ✎" : ""}`]];
+    const side = w >= 76, sx = side ? x + w - 34 : x, sw = side ? 34 : Math.min(w, 44), sy = side ? y0 : y0 + r;
+    stats.forEach(([k, val], i) => {
+      put(sy + i, sx, k, "dim");
+      for (let c = sx + k.length + 1; c < sx + sw - val.length - 1; c += 2) put(sy + i, c, "·", "sel");
+      put(sy + i, sx + sw - val.length, val, "fg", { bold: true });
+    });
+    if (!side) r += 5;
+    const tst = state.toast && now < state.toast.until ? state.toast : null;
+    put(y0 + r, x, (tst ? tst.text : state.fSource).slice(0, w), tst ? tst.color : "dim", { bold: !!tst });
+    r += 2;
+    if (rd) r += chips(y0 + r, x, w, [["copy", touch && navigator.share ? "share result" : "copy result", "c", copyResult]]);
+    return r;
+  });
+
+  // listen + spectrum
+  y = panel(y, "listen", (y0, x, w) => {
+    const L = state.live, secs = L ? (now - L.t0) / 1000 : 0;
+    const bw = Math.min(w, touch ? w : 34);
+    bigButton(y0, x, bw, "listen", L ? `■ STOP · rec ${secs.toFixed(1)}s ${SPIN[Math.floor(secs * 8) % 4]}` : "● LISTEN", toggleListen, L ? "error" : "primary");
+    if (!touch && w > bw + 10) put(y0 + 1, x + bw + 2, L ? "space to stop" : "or press space", "dim");
+    const list = [["file", "analyse a recording", "f", () => $("file").click()]];
+    if (state.band) list.push(["reset", "reset band", "r", resetBand]);
+    list.push(["theme", "theme", "t", cycleTheme]);
+    let r = 4 + chips(y0 + 4, x, w, list) + 1;
+    if (state.msg) r += para(y0 + r, x, w, "! " + state.msg, "warn") + 1;
+    r += spectrum(y0 + r, x, w, W < 60 ? 8 : 10);
+    r += para(y0 + r, x, w, "▼ is the tooth-pass tone, ┆ its harmonics. wrong peak? tap the right one to search only around it.");
+    return r;
+  });
+
+  // recording trace
+  if (state.frames) y = panel(y, "recording", (y0, x, w) => {
+    let r = trace(y0, x, w, W < 60 ? 7 : 9);
+    r += para(y0 + r, x, w, "tip speed over time. the headline is the highest speed held ~0.1 s. tap the trace to inspect a moment.");
+    return r;
+  });
+
+  // double-check
+  if (rd) y = panel(y, "double-check", (y0, x, w) => {
+    let r = para(y0, x, w, "assumes the loudest tone series is the tips passing. if it's really something else, the speed is off by a whole factor:");
+    r++;
+    const e = expectedToothHz(), cw2 = 9;
+    put(y0 + r, x + 2, "if the tone is…", "dim"); put(y0 + r, x + w - cw2 * 2 - 3, "rpm".padStart(cw2), "dim"); put(y0 + r, x + w - cw2, "m/s".padStart(cw2), "dim");
+    r++;
+    const rows = [["the tips passing", state.f, true], ["once per rev", state.f * p.teeth], ["2nd harmonic", state.f / 2]];
+    if (p.teeth === 1) rows.splice(1, 1);
+    for (const [label, f, chosen] of rows) {
+      const v = fromFrequency(f, p.teeth, p.dia), fg = chosen ? "primary" : "fgv";
+      put(y0 + r, x, chosen ? "❯" : " ", "primary", { bold: true });
+      put(y0 + r, x + 2, label, fg, { bold: chosen });
+      let tag = null;
+      if (e && f > e * 1.1) tag = [" impossible ", "dim"]; else if (v.tipSpeed > p.limit) tag = [" over ", "error"];
+      if (tag && x + 3 + label.length + tag[0].length < x + w - cw2 * 2 - 3) put(y0 + r, x + 3 + label.length, tag[0], "bg", { bg: tag[1], bold: true });
+      put(y0 + r, x + w - cw2 * 2 - 3, fmt(v.rpm).padStart(cw2), fg, { bold: chosen });
+      put(y0 + r, x + w - cw2, fmt(v.tipSpeed, 1).padStart(cw2), fg, { bold: chosen });
+      r++;
+    }
+    r++;
+    if (e) {
+      const ev = fromFrequency(e, p.teeth, p.dia), pct = (state.f / e) * 100;
+      r += para(y0 + r, x, w, `motor no-load ${fmt(ev.rpm)} rpm = ${fmt(ev.tipSpeed, 1)} m/s. reading is ${fmt(pct)}% of that` +
+        (pct > 110 ? ": impossible, so the tone is probably a harmonic." : pct < 50 ? ": low, check it isn't a subharmonic." : ": plausible (loaded spinners reach 80–95%)."), pct > 110 ? "warn" : "dim");
+    } else r += para(y0 + r, x, w, "fill in motor kv + cells to see which of these is physically possible.");
+    return r;
+  });
+
+  // tips
+  y = panel(y, "good readings", (y0, x, w) => {
+    const tips = [
+      "stay safe: record from outside the arena or test box. the mic hears it fine from 2–3 m.",
+      "press listen before spinning up, hold full throttle 2–3 s, then stop. you get the top speed it held.",
+      "keep other motors and fans quiet: drive motors make their own tones.",
+      "phone video works: film the spin-up, then analyse a recording.",
+      "rev/s = tone ÷ tips · tip speed = π × diameter × rev/s",
+    ];
+    let r = 0;
+    tips.forEach((t, i) => {
+      const ls = wrap(t, w - 3);
+      put(y0 + r, x, i < 4 ? `${i + 1}.` : "─", "primary", { bold: true });
+      ls.forEach((l, j) => put(y0 + r + j, x + 3, l, i < 4 ? "fgv" : "dim"));
+      r += ls.length;
+    });
+    return r;
+  });
+
+  // theme picker
+  y = panel(y, "theme", (y0, x, w) => {
+    let cx = x, cy = y0;
+    for (const n of Object.keys(PALETTES)) {
+      const on = n === state.theme, wd = n.length + 4;
+      if (cx > x && cx + wd > x + w) { cx = x; cy++; }
+      const bg = state.hover === "th:" + n ? "surface" : undefined;
+      put(cy, cx, on ? "❯" : " ", "primary", { bold: true, bg });
+      put(cy, cx + 1, "■", PALETTES[n].primary, { bg });
+      put(cy, cx + 2, " " + n, on ? "primary" : "dim", { bold: on, bg });
+      region("th:" + n, cy, cx, wd - 1, 1, () => applyTheme(n));
+      cx += wd;
+    }
+    return cy - y0 + 1;
+  });
+
+  const foot = W >= 62 ? "runs in your browser · audio stays on the device · source ↗" : "audio stays on the device · source ↗";
+  const fx = Math.max(0, Math.floor((W - foot.length) / 2));
+  put(y - 1, fx, foot, "dim");
+  region("src", y - 1, fx + foot.length - 8, 8, 1, () => open("https://github.com/BoelaDW/spinner-speed", "_blank"));
+}
+
+// spectrum as a braille line graph, log frequency axis
+const FMIN = 10, FMAX = 4000;
+function spectrum(y0, x, w, H) {
+  const db = state.lastDb, binHz = state.lastBinHz, b = searchBand();
+  const fOfCol = (c) => FMIN * Math.pow(FMAX / FMIN, c / w), colOf = (f) => Math.floor((Math.log(f / FMIN) / Math.log(FMAX / FMIN)) * w);
+  const frSel = state.frames && state.frames[state.sel];
+  const f = state.live || !frSel ? state.f : frSel.valid ? frSel.f : null;
+  // marker row
+  if (f) {
+    const c = colOf(f), lab = `▼ ${f.toFixed(1)} Hz`;
+    put(y0, x + Math.min(c, w - lab.length), lab, "primary", { bold: true, glow: true });
+    if (c > w - lab.length) put(y0, x + c, "▼", "primary");
+    for (let k = 2; k <= 4; k++) { const hc = colOf(f * k); if (hc < w && hc > c + lab.length) put(y0, x + hc, "┆", "secondary"); }
+  }
+  const py = y0 + 1, d = new Dots(w, H);
+  if (db) {
+    let top = -Infinity;
+    for (let i = Math.floor(FMIN / binHz); i < Math.min(db.length, FMAX / binHz); i++) if (db[i] > top) top = db[i];
+    const lo = top - 70; let prev = null;
+    for (let dx = 0; dx < w * 2; dx++) {
+      const a = Math.max(1, Math.floor((FMIN * Math.pow(FMAX / FMIN, dx / (w * 2))) / binHz));
+      const bb = Math.max(a, Math.floor((FMIN * Math.pow(FMAX / FMIN, (dx + 1) / (w * 2))) / binHz));
+      let m = -Infinity; for (let i = a; i <= bb && i < db.length; i++) m = Math.max(m, db[i]);
+      if (!isFinite(m)) continue;
+      const lvl = Math.max(0, Math.min(1, (m - lo) / (top + 3 - lo))), dy = Math.round((1 - lvl) * (H * 4 - 1));
+      if (prev != null) d.vline(dx, prev, dy); else d.set(dx, dy);
+      prev = dy;
+    }
+  }
+  const fc = f ? colOf(f) : -1, hcs = f ? [2, 3, 4].map((k) => colOf(f * k)) : [];
+  for (let r = 0; r < H; r++) for (let c = 0; c < w; c++) {
+    const ch = d.char(c, r), inBand = fOfCol(c + 1) >= b.lo && fOfCol(c) <= b.hi;
+    const bg = inBand ? "surface" : undefined;
+    if (inBand) T.bg(py + r, x + c, 1, "surface");
+    if (ch !== " ") put(py + r, x + c, ch, c === fc ? "primary" : hcs.includes(c) ? "secondary" : inBand ? "fg" : "dim", { bg, glow: c === fc });
+    else if (c === fc) put(py + r, x + c, "│", "primary", { bg });
+    else if (hcs.includes(c)) put(py + r, x + c, "┆", "secondary", { bg });
+  }
+  if (!db) put(py + Math.floor(H / 2), x + Math.max(0, Math.floor(w / 2) - 9), "waiting for sound…", "dim", { bg: "surface" });
+  // axis
+  const ay = py + H;
+  put(ay, x, "─".repeat(w), "dim");
+  for (const t of [20, 50, 100, 200, 500, 1000, 2000]) {
+    const c = colOf(t); if (c < 0 || c >= w) continue;
+    put(ay, x + c, "┴", "dim");
+    const lab = t >= 1000 ? `${t / 1000}k` : `${t}`;
+    if (c + lab.length < w - 3) put(ay + 1, x + c, lab, "dim");
+  }
+  put(ay + 1, x + w - 2, "Hz", "dim");
+  region("spec", py, x, w, H, (fx) => {
+    const fr = FMIN * Math.pow(FMAX / FMIN, (fx - x) / w);
+    state.band = { lo: fr / 1.25, hi: fr * 1.25 };
+    if (state.rec) analyseRecording(); else if (state.lastDb) redetectStatic();
+  });
+  return H + 3;
+}
+
+// recording trace: tip speed over time in braille, limit as a dashed line
+function trace(y0, x, w, H) {
+  const p = params(), fr = state.frames, LW = 4, pw = w - LW;
+  const speeds = fr.map((f) => (f.valid ? fromFrequency(f.f, p.teeth, p.dia).tipSpeed : NaN));
+  const vmax = Math.max(p.limit * 1.25, ...speeds.filter(isFinite)) * 1.05, tEnd = fr[fr.length - 1].t || 1;
+  const d = new Dots(pw, H), over = new Dots(pw, H);
+  const X = (t) => (t / tEnd) * (pw * 2 - 1), Y = (v) => (1 - v / vmax) * (H * 4 - 1);
+  let prev = null;
+  fr.forEach((f, i) => {
+    if (!isFinite(speeds[i])) { prev = null; return; }
+    const px = X(f.t), py = Y(speeds[i]);
+    (speeds[i] > p.limit ? over : d).set(px, py);
+    if (prev && Math.abs(prev[1] - py) < 8) d.line(prev[0], prev[1], px, py);
+    prev = [px, py];
+  });
+  const limRow = Math.floor(Y(p.limit) / 4), selCol = state.sel != null && fr[state.sel] ? Math.floor(X(fr[state.sel].t) / 2) : -1;
+  for (let r = 0; r < H; r++) {
+    if (r % 2 === 0) put(y0 + r, x, String(Math.round(vmax * (1 - (r * 4) / (H * 4 - 1)))).padStart(3), "dim");
+    for (let c = 0; c < pw; c++) {
+      const bits = d.cell(c, r) | over.cell(c, r);
+      if (bits) put(y0 + r, x + LW + c, String.fromCharCode(0x2800 + bits), over.cell(c, r) ? "error" : c === selCol ? "primary" : "fg");
+      else if (c === selCol) put(y0 + r, x + LW + c, "│", "primary");
+      else if (r === limRow) put(y0 + r, x + LW + c, "┄", "error");
+    }
+  }
+  if (limRow >= 0 && limRow < H) put(y0 + limRow, x + w - 11, ` ${p.limit} limit `, "error", { bg: "bg" });
+  put(y0 + H, x + LW, "─".repeat(pw), "dim");
+  const step = tEnd > 30 ? 10 : tEnd > 8 ? 2 : 1;
+  for (let t = 0; t <= tEnd; t += step) { const c = Math.round(X(t) / 2); if (c + 2 < pw) { put(y0 + H, x + LW + c, "┴", "dim"); put(y0 + H + 1, x + LW + c, `${t}s`, "dim"); } }
+  region("trace", y0, x + LW, pw, H, (fx) => {
+    const t = ((fx - x - LW) / pw) * tEnd;
+    let best = 0; fr.forEach((f, i) => { if (Math.abs(f.t - t) < Math.abs(fr[best].t - t)) best = i; });
+    state.sel = best;
+    if (fr[best].valid) { state.f = fr[best].f; state.fSource = `moment @ ${fr[best].t.toFixed(1)} s · tap the highest point for the top`; }
+    showFrame(best);
+  });
+  return H + 3;
+}
+
+// ---------- frame loop ----------
+let lastFrame = 0, lastSaid = "";
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (t - lastFrame < 33) return;
+  const dt = Math.min(0.1, (t - lastFrame) / 1000); lastFrame = t; now = t;
+  if (state.live) liveStep();
+  const rd = reading(), p = params();
+  const rate = rd ? 0.35 + 1.8 * Math.min(1.3, rd.tipSpeed / p.limit) : state.live ? 0.08 : 0;
+  if (!reduced) state.theta += rate * 2 * Math.PI * dt;
+  // stylebook idle glitch: a banner row tears for a blink every few seconds
+  if (!state.tear && !reduced && Math.random() < dt / 6) state.tear = { row: Math.floor(Math.random() * 3), off: 1 + Math.floor(Math.random() * 2), until: t + 110 };
+  if (state.tear && t > state.tear.until + 50) state.tear = null;
+  layout();
+  // stylebook "flash" entrance: rows appear top to bottom, inverted for a blink
+  const B = state.boot, rowFx = reduced ? null : (y) => { const k = t - B - y * 9; return k < 0 ? "hidden" : k < 70 ? "flash" : null; };
+  T.render(pal, rowFx);
+  if (state.edit) placeEdit();
+  const say = rd && !state.live ? `${rd.tipSpeed.toFixed(1)} metres per second, ${rd.cls === "over" ? "over" : "under"} the limit` : "";
+  if (say !== lastSaid) { $("live").textContent = say; lastSaid = say; }
+}
+
+// ---------- input ----------
+function cellAt(e) { const r = $("screen").getBoundingClientRect(); return [(e.clientX - r.left) / T.cw, (e.clientY - r.top) / T.ch]; }
+function hit(fx, fy) { return regions.find((g) => fx >= g.x && fx < g.x + g.w && fy >= g.y && fy < g.y + g.h); }
+$("screen").addEventListener("click", (e) => {
+  const [fx, fy] = cellAt(e), g = hit(fx, fy);
+  if (g) g.act(fx, fy); else if (state.edit) closeEdit();
+});
+// keep the hidden input focused while clicking keypad keys / steppers on a computer
+$("screen").addEventListener("mousedown", (e) => { if (state.edit) e.preventDefault(); });
+// mouse wheel over a field steps it
+$("screen").addEventListener("wheel", (e) => {
+  const g = hit(...cellAt(e)); if (!g) return;
+  const id = g.id.replace(/^(val|dec|inc):/, "");
+  if (!FIELD_DEFS[id]) return;
+  e.preventDefault(); stepVal(id, e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
+$("screen").addEventListener("mousemove", (e) => {
+  const g = hit(...cellAt(e));
+  state.hover = g ? g.id : null;
+  $("screen").style.cursor = g ? (g.id === "spec" || g.id === "trace" ? "crosshair" : "pointer") : "default";
+});
+$("screen").addEventListener("mouseleave", () => (state.hover = null));
+function placeEdit() {
+  const g = regions.find((r) => r.id === "val:" + state.edit), el = $("edit"), c = $("screen");
+  if (!g) return;
+  el.style.left = `${c.offsetLeft + g.x * T.cw}px`; el.style.top = `${c.offsetTop + g.y * T.ch}px`;
+  el.style.width = `${g.w * T.cw}px`; el.style.height = `${T.ch}px`;
+}
+function focusField(id) {
+  state.edit = id; state.fresh = true;   // first keypad digit replaces the value
+  if (touch) return;                      // phones use the on-screen keypad, not the system keyboard
+  const el = $("edit");
+  el.value = state.vals[id] || ""; layout(); placeEdit();
+  el.focus({ preventScroll: true });
+  try { el.setSelectionRange(0, el.value.length); } catch {}
+}
+function closeEdit() { state.edit = null; $("edit").blur(); }
+$("edit").addEventListener("input", (e) => {
+  const v = e.target.value.replace(/[^0-9.]/g, "");
+  if (v !== e.target.value) e.target.value = v;
+  if (state.edit) { setVal(state.edit, v); state.fresh = false; }
+});
+$("edit").addEventListener("keydown", (e) => {
+  const i = FIELDS.indexOf(state.edit);
+  if (e.key === "Enter" || e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) { e.preventDefault(); i < FIELDS.length - 1 ? focusField(FIELDS[i + 1]) : closeEdit(); }
+  else if (e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)) { e.preventDefault(); if (i > 0) focusField(FIELDS[i - 1]); }
+  else if (e.key === "Escape") closeEdit();
+});
+addEventListener("keydown", (e) => {
+  if (state.edit || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " ") { e.preventDefault(); toggleListen(); }
+  else if (e.key === "f") $("file").click();
+  else if (e.key === "r" && state.band) resetBand();
+  else if (e.key === "t") cycleTheme();
+  else if (e.key === "c") copyResult();
+  else if (e.key === "Tab" || e.key === "e") { e.preventDefault(); focusField(FIELDS[0]); }
+});
+
+// ---------- copy / share ----------
+function shareUrl() {
+  const p = params(), q = [p.dia, p.teeth, p.limit, num("kv") || "", num("cells") || "", num("ratio") || "", state.f.toFixed(2)].join(",");
+  return `${location.origin}${location.pathname}#r=${q}`;
+}
+function resultText() {
+  const p = params(), rd = reading();
+  return `Spinner tip speed: ${rd.tipSpeed.toFixed(1)} m/s (${rd.cls === "over" ? "OVER" : "under"} the ${p.limit} m/s limit)\n` +
+    `${fmt(rd.rpm)} rpm · ${state.f.toFixed(1)} Hz tooth-pass · ${p.dia} mm, ${p.teeth} tips\n${shareUrl()}`;
+}
+function toast(text, color) { state.toast = { text, color, until: performance.now() + 2500 }; }
+async function copyResult() {
+  if (state.f == null) return toast("nothing to copy yet: take a reading first", "warn");
+  const text = resultText();
+  if (touch && navigator.share) {
+    try { await navigator.share({ title: "Spinner tip speed", text }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement("textarea"); ta.value = text; document.body.append(ta); ta.select();
+    try { document.execCommand("copy"); } catch {}
+    ta.remove();
+  }
+  toast("✓ copied: reading + a link that reopens it", "good");
+}
+// #r=dia,teeth,limit,kv,cells,ratio,hz opens a shared reading
+function loadShared() {
+  const m = location.hash.match(/^#r=([0-9.,]*)$/); if (!m) return false;
+  const [dia, teeth, limit, kv, cells, ratio, hz] = m[1].split(",");
+  Object.assign(state.vals, { dia, teeth, limit, kv, cells, ratio });
+  const f = parseFloat(hz); if (!(f > 0)) return false;
+  state.f = f; state.fSource = "shared reading · press listen to measure your own";
+  glitch("digits", 500);
+  return true;
+}
+
+// ---------- theme ----------
+const themeNames = Object.keys(PALETTES);
+function applyTheme(name) {
+  if (!PALETTES[name]) name = "phaeton";
+  pal = PALETTES[name]; state.theme = name; store.set("spinner-theme", name);
+  document.documentElement.style.setProperty("--bg", pal.bg);
+  document.documentElement.style.setProperty("--scan", pal.mode === "light" ? "0.03" : "0.08");
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", pal.bg);
+  state.boot = performance.now() - 2000;   // replay the row flash, skip re-typing the header
+}
+const cycleTheme = () => applyTheme(themeNames[(themeNames.indexOf(state.theme) + 1) % themeNames.length]);
+
+// ---------- audio ----------
+function resetBand() { state.band = null; if (state.rec) analyseRecording(); }
+function redetectStatic() {
+  const b = searchBand(), res = detectFundamental(state.lastDb, state.lastBinHz, b.lo, b.hi);
+  state.f = res ? res.f : null;
+}
+async function startListening() {
+  state.msg = null;
+  let stream;
+  try {
+    // Noise suppression and AGC treat a steady spinner tone as noise and remove it.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    state.msg = location.protocol === "file:" ? "browsers block the mic on file:// pages; open the GitHub Pages link instead" :
+      `microphone unavailable: ${e.message}. check the browser's site permissions.`;
+    return;
+  }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  const an = ctx.createAnalyser(); an.fftSize = FFT_LIVE; an.smoothingTimeConstant = 0.3;
+  src.connect(an);
+  const chunks = []; let total = 0;
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  proc.onaudioprocess = (e) => {
+    if (total > MAX_SEC * ctx.sampleRate) return stopListening();
+    const d = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(d); total += d.length;
+  };
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  state.live = { ctx, stream, an, proc, chunks, buf: new Float32Array(an.frequencyBinCount), t0: performance.now() };
+  state.rec = null; state.frames = null; state.liveHist = []; state.f = null;
+}
+function liveStep() {
+  const L = state.live;
+  L.an.getFloatFrequencyData(L.buf);
+  for (let i = 0; i < L.buf.length; i++) if (!isFinite(L.buf[i])) L.buf[i] = -200;
+  const binHz = L.ctx.sampleRate / FFT_LIVE, b = searchBand();
+  const res = detectFundamental(L.buf, binHz, b.lo, b.hi);
+  state.liveHist.push(res && res.prominence >= 10 ? res.f : NaN); if (state.liveHist.length > 7) state.liveHist.shift();
+  const good = state.liveHist.filter(isFinite).sort((a, c) => a - c);
+  state.f = good.length >= 4 ? good[good.length >> 1] : null;
+  state.fSource = `live · ${((performance.now() - L.t0) / 1000).toFixed(0)} s recorded`;
+  state.lastDb = L.buf; state.lastBinHz = binHz;
+}
+function stopListening() {
+  const L = state.live; if (!L) return;
+  state.live = null;
+  L.proc.disconnect(); L.stream.getTracks().forEach((t) => t.stop());
+  const n = L.chunks.reduce((s, c) => s + c.length, 0), samples = new Float32Array(n);
+  let o = 0; for (const c of L.chunks) { samples.set(c, o); o += c.length; }
+  const sr = L.ctx.sampleRate; L.ctx.close();
+  state.rec = { samples, sr, name: "mic recording" };
+  analyseRecording(true);
+}
+function toggleListen() { state.live ? stopListening() : startListening(); }
+$("file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+  if (state.live) stopListening();
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    ctx.close();
+    const n = Math.min(buf.length, MAX_SEC * buf.sampleRate), samples = new Float32Array(n);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch); for (let i = 0; i < n; i++) samples[i] += d[i] / buf.numberOfChannels;
+    }
+    state.rec = { samples, sr: buf.sampleRate, name: file.name };
+    analyseRecording(true);
+  } catch {
+    state.msg = `couldn't decode "${file.name}"; try an mp3, m4a, wav or a phone mp4`;
+  }
+});
+function analyseRecording(animate = false) {
+  const { samples, sr, name } = state.rec, b = searchBand();
+  if (samples.length < FFT_TRACK) { state.msg = "recording too short; hold full speed for 2+ seconds"; return; }
+  state.frames = track(samples, sr, { N: FFT_TRACK, hop: HOP, fmin: b.lo, fmax: b.hi });
+  const top = sustainedMax(state.frames, 5);
+  if (top) {
+    state.f = top.f; state.sel = top.frame; state.msg = null;
+    state.fSource = `top sustained · ${name} @ ${top.t.toFixed(1)} s`;
+  } else {
+    state.f = null; state.sel = null;
+    state.msg = "no steady tone found; get closer, cut background noise, or tap the spinner's peak on the spectrum";
+  }
+  showFrame(state.sel ?? 0);
+  if (animate) glitch("digits", 400);
+}
+function showFrame(i) {
+  const { samples, sr } = state.rec, fr = state.frames[i]; if (!fr) return;
+  const N = 16384, start = Math.max(0, Math.min(samples.length - N, fr.start - (N - FFT_TRACK) / 2));
+  state.lastDb = spectrumDb(samples, start, N); state.lastBinHz = sr / N;
+}
+
+// ---------- start ----------
+function fit() {
+  const avail = Math.min(window.innerWidth, document.documentElement.clientWidth) - 16;
+  return Math.max(36, Math.min(100, Math.floor(avail / T.cw)));
+}
+(async () => {
+  await T.init(window.innerWidth < 600 ? 12.5 : 14, touch ? 1.75 : 1.5);
+  T.cols = fit();
+  addEventListener("resize", () => { T.cols = fit(); });
+  applyTheme(new URLSearchParams(location.search).get("theme") || store.get("spinner-theme", "phaeton"));
+  state.boot = performance.now();
+  glitch("banner", 700);
+  // #demo: a synthetic 2-tip spin-up to ~85 m/s on 300 mm, through the real analysis path
+  loadShared();
+  if (location.hash === "#demo") {
+    const sr = 48000, n = sr * 4, x = new Float32Array(n), top = (85 / (Math.PI * 0.3)) * 2;
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, f = t < 0.5 ? 0 : Math.min(top, 20 + (top - 20) * (t - 0.5) / 2);
+      ph += (2 * Math.PI * f) / sr;
+      x[i] = (f ? 0.3 * (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.2 * Math.sin(3 * ph)) : 0) + 0.02 * (Math.random() * 2 - 1);
+    }
+    state.rec = { samples: x, sr, name: "demo sound" }; analyseRecording(true);
+  }
+  state.hover='inc:limit'; focusField('kv');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -18,7 +18,7 @@ export class Term {
     this.c = canvas; this.g = canvas.getContext("2d");
     this.cols = 80; this.grid = []; this.fs = 14; this.cw = 8.4; this.ch = 20;
   }
-  async init(fs) {
+  async init(fs, lh = 1.5) {
     this.fs = fs;
     const fam = '"JetBrains Mono"';
     try {
@@ -30,7 +30,7 @@ export class Term {
     this.font = (b) => `${b ? 700 : 400} ${fs}px ${fam}, ui-monospace, monospace`;
     this.g.font = this.font(false);
     this.cw = this.g.measureText("M".repeat(20)).width / 20;
-    this.ch = Math.round(fs * 1.5);
+    this.ch = Math.round(fs * lh);
   }
   begin(cols) { this.cols = cols; this.grid = []; }
   row(y) {
