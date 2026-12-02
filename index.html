@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spinner Tip Speed</title>
+<meta name="description" content="Measure a combat robot spinner's tip speed from its sound, using your phone or laptop microphone.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f4f2ee; --panel: #ffffff; --ink: #1b1b1f; --muted: #6b6a70; --line: #dcd8d0;
+  --accent: #e8590c; --good: #2b8a3e; --bad: #c92a2a; --warn: #b7791f;
+  --plot-bg: #fbfaf7; --grid: #e6e2da; --trace: #1b1b1f; --band: rgba(232, 89, 12, 0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111114; --panel: #1a1a1f; --ink: #ecebe8; --muted: #9a99a0; --line: #2c2c33;
+    --accent: #ff7a2f; --good: #51cf66; --bad: #ff6b6b; --warn: #fcc419;
+    --plot-bg: #141418; --grid: #24242b; --trace: #d9d8d4; --band: rgba(255, 122, 47, 0.12);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111114; --panel: #1a1a1f; --ink: #ecebe8; --muted: #9a99a0; --line: #2c2c33;
+  --accent: #ff7a2f; --good: #51cf66; --bad: #ff6b6b; --warn: #fcc419;
+  --plot-bg: #141418; --grid: #24242b; --trace: #d9d8d4; --band: rgba(255, 122, 47, 0.12);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 Inter, system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+h1 { font-size: 22px; font-weight: 800; margin: 0; letter-spacing: -0.01em; }
+h1 span { color: var(--accent); }
+header p { margin: 0; color: var(--muted); }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+label { display: block; font-size: 13px; color: var(--muted); }
+input { width: 100%; margin-top: 4px; padding: 9px 10px; font: 600 17px "JetBrains Mono", monospace; color: var(--ink);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
+input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-top: 12px; }
+details .grid { margin-top: 10px; }
+.hint { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+
+.readout { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: center; }
+@media (max-width: 560px) { .readout { grid-template-columns: 1fr; } }
+.big { font: 700 64px/1 "JetBrains Mono", monospace; letter-spacing: -0.03em; }
+.big small { font-size: 22px; color: var(--muted); margin-left: 6px; }
+.status { display: inline-block; margin-top: 10px; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
+  letter-spacing: 0.04em; border: 1.5px solid currentColor; }
+.status.ok { color: var(--good); } .status.over { color: var(--bad); } .status.idle { color: var(--muted); } .status.near { color: var(--warn); }
+.stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
+.stats dt { color: var(--muted); } .stats dd { margin: 0; font: 600 15px "JetBrains Mono", monospace; text-align: right; }
+.src { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+.controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+button, .filebtn { font: 600 15px Inter, sans-serif; padding: 11px 18px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary.rec { background: var(--bad); border-color: var(--bad); }
+button:disabled { opacity: 0.5; cursor: default; }
+.filebtn input { display: none; }
+canvas { display: block; width: 100%; border-radius: 7px; background: var(--plot-bg); cursor: crosshair; }
+#spec { height: 230px; } #trk { height: 200px; }
+.caption { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+.msg { padding: 10px 12px; border-radius: 7px; border: 1px solid var(--warn); color: var(--warn); font-size: 14px; margin-top: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+td.num { font-family: "JetBrains Mono", monospace; text-align: right; }
+tr.chosen td { font-weight: 700; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; margin-left: 6px; }
+ol { padding-left: 20px; margin: 0; } li { margin-bottom: 6px; }
+.hidden { display: none !important; }
+footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Spinner <span>Tip Speed</span></h1>
+    <p>Hear the weapon, get the tip speed.</p>
+  </header>
+
+  <section class="panel">
+    <h2>Weapon</h2>
+    <div class="grid">
+      <label>Diameter (mm)<input id="dia" type="number" inputmode="decimal" min="1" value="300"></label>
+      <label>Teeth / tips<input id="teeth" type="number" inputmode="numeric" min="1" step="1" value="2"></label>
+      <label>Tip speed limit (m/s)<input id="limit" type="number" inputmode="decimal" min="1" value="90"></label>
+    </div>
+    <p class="hint">A bar is 2 tips. A disc or drum counts its teeth. Max allowed at this diameter: <b id="maxrpm">–</b> RPM.</p>
+    <details id="sanity">
+      <summary>Optional: motor cross-check (catches harmonic mix-ups)</summary>
+      <div class="grid">
+        <label>Motor KV<input id="kv" type="number" inputmode="decimal" min="0" placeholder="e.g. 170"></label>
+        <label>Battery cells (S)<input id="cells" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
+        <label>Ratio (motor : weapon)<input id="ratio" type="number" inputmode="decimal" min="0" placeholder="1 = direct"></label>
+      </div>
+      <p class="hint">Uses 4.2 V per cell, fully charged. The reading can't be above this no-load speed, so the frequency search stops just past it. A 2:1 belt reduction is ratio 2.</p>
+    </details>
+  </section>
+
+  <section class="panel">
+    <div class="readout">
+      <div>
+        <div class="big" id="speed">–<small>m/s</small></div>
+        <div class="status idle" id="status">NO READING</div>
+        <div class="src" id="src">Press Listen, then spin up.</div>
+      </div>
+      <dl class="stats">
+        <dt>Weapon RPM</dt><dd id="rpm">–</dd>
+        <dt>Tooth-pass tone</dt><dd id="hz">–</dd>
+        <dt>Headroom to limit</dt><dd id="headroom">–</dd>
+        <dt>Search band</dt><dd id="band">–</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="controls">
+      <button class="primary" id="listen">● Listen</button>
+      <label class="filebtn">Analyse a recording…<input id="file" type="file" accept="audio/*,video/*"></label>
+      <button id="resetband" class="hidden">Reset band</button>
+    </div>
+    <canvas id="spec"></canvas>
+    <p class="caption" id="speccap">Spectrum. The orange line is the detected tooth-pass tone; dotted lines are its harmonics. If it's on the wrong peak, tap the right one to search only around it.</p>
+    <div id="micmsg" class="msg hidden"></div>
+  </section>
+
+  <section class="panel hidden" id="trkpanel">
+    <h2>Recording: tip speed over time</h2>
+    <canvas id="trk"></canvas>
+    <p class="caption">Each dot is about 40 ms. The headline number is the highest speed held for about 0.1 s, so one glitched frame can't set it. Tap a dot to see that moment's spectrum.</p>
+  </section>
+
+  <section class="panel hidden" id="altpanel">
+    <h2>Double-check the reading</h2>
+    <p class="hint" style="margin:0 0 10px">The detector assumes the loudest tone series is the tips passing. If the tone you picked is actually something else, the speed changes by a whole factor:</p>
+    <table>
+      <thead><tr><th>If the tone is…</th><th style="text-align:right">RPM</th><th style="text-align:right">Tip m/s</th></tr></thead>
+      <tbody id="alts"></tbody>
+    </table>
+    <p class="hint" id="kvnote"></p>
+  </section>
+
+  <section class="panel">
+    <h2>How to get a good reading</h2>
+    <ol>
+      <li>Stay safe: record from outside the arena or test box. The mic picks the tone up fine from 2–3 m away.</li>
+      <li>Press <b>Listen</b> <i>before</i> spinning up, hold full throttle for 2–3 seconds, then press <b>Stop</b>. The result is the top speed it held.</li>
+      <li>Keep other motors and fans quiet. Drive motors make their own tones.</li>
+      <li>Phone video works too: film the spin-up, then use <b>Analyse a recording</b>.</li>
+      <li>Set the motor cross-check if you can. It stops the reading from landing on a harmonic and coming out 2× too high.</li>
+    </ol>
+    <p class="hint">Maths: revs per second = tone ÷ tips. Tip speed = π × diameter × revs per second.</p>
+  </section>
+  <footer>Runs in your browser. Audio never leaves the device.</footer>
+</main>
+
+<script type="module">
+import { detectFundamental, spectrumDb, track, sustainedMax, fromFrequency, maxRpmFor } from "./dsp.js";
+
+const $ = (id) => document.getElementById(id);
+const FFT_LIVE = 16384, FFT_TRACK = 8192, HOP = 2048, MAX_SEC = 120;
+const state = { band: null, f: null, fSource: "", live: null, rec: null, frames: null, sel: null, liveHist: [], lastDb: null, lastBinHz: 1 };
+
+// ---------- inputs ----------
+const fields = ["dia", "teeth", "limit", "kv", "cells", "ratio"];
+try {
+  const saved = JSON.parse(localStorage.getItem("spinner-speed") || "{}");
+  for (const k of fields) if (saved[k] != null && saved[k] !== "") $(k).value = saved[k];
+  if (saved.kv) $("sanity").open = true;
+} catch {}
+const num = (id) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : null; };
+const params = () => ({ dia: num("dia") || 300, teeth: Math.max(1, Math.round(num("teeth") || 2)), limit: num("limit") || 90,
+  kv: num("kv"), cells: num("cells"), ratio: num("ratio") || 1 });
+function expectedToothHz() {
+  const p = params();
+  if (!p.kv || !p.cells) return null;
+  return (p.kv * p.cells * 4.2) / p.ratio / 60 * p.teeth;
+}
+function searchBand() {
+  if (state.band) return state.band;
+  const e = expectedToothHz();
+  if (e) return { lo: Math.max(8, e * 0.15), hi: e * 1.15 };
+  return { lo: 15, hi: 1500 };
+}
+for (const k of fields) $(k).addEventListener("input", () => {
+  try { localStorage.setItem("spinner-speed", JSON.stringify(Object.fromEntries(fields.map((f) => [f, $(f).value])))); } catch {}
+  if (state.rec && (k === "kv" || k === "cells" || k === "ratio" || k === "teeth")) analyseRecording();
+  render();
+});
+
+// ---------- readout ----------
+const fmt = (v, d = 0) => (v == null || !isFinite(v) ? "–" : v.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
+function render() {
+  const p = params(), b = searchBand();
+  $("maxrpm").textContent = fmt(maxRpmFor(p.limit, p.dia));
+  $("band").textContent = `${fmt(b.lo)}–${fmt(b.hi)} Hz${state.band ? " (manual)" : ""}`;
+  $("resetband").classList.toggle("hidden", !state.band);
+  const st = $("status");
+  if (state.f == null) {
+    $("speed").innerHTML = "–<small>m/s</small>";
+    ["rpm", "hz", "headroom"].forEach((id) => ($(id).textContent = "–"));
+    st.className = "status idle"; st.textContent = "NO READING";
+    $("altpanel").classList.add("hidden");
+    return;
+  }
+  const r = fromFrequency(state.f, p.teeth, p.dia);
+  $("speed").innerHTML = `${fmt(r.tipSpeed, 1)}<small>m/s</small>`;
+  $("rpm").textContent = fmt(r.rpm);
+  $("hz").textContent = `${fmt(state.f, 1)} Hz`;
+  const head = p.limit - r.tipSpeed;
+  $("headroom").textContent = `${head >= 0 ? "" : "−"}${fmt(Math.abs(head), 1)} m/s`;
+  if (r.tipSpeed > p.limit) { st.className = "status over"; st.textContent = `OVER ${fmt(p.limit)} m/s LIMIT`; }
+  else if (r.tipSpeed > p.limit * 0.95) { st.className = "status near"; st.textContent = "UNDER, BUT WITHIN 5%"; }
+  else { st.className = "status ok"; st.textContent = `UNDER ${fmt(p.limit)} m/s`; }
+  $("src").textContent = state.fSource;
+  renderAlts(p, r);
+}
+function renderAlts(p, r) {
+  $("altpanel").classList.remove("hidden");
+  const e = expectedToothHz();
+  const rows = [
+    { label: "the tips passing (assumed)", f: state.f, chosen: true },
+    { label: "once per revolution (imbalance)", f: state.f * p.teeth },
+    { label: "a 2nd harmonic of the tips", f: state.f / 2 },
+  ];
+  if (p.teeth === 1) rows.splice(1, 1);
+  $("alts").innerHTML = rows.map((row) => {
+    const v = fromFrequency(row.f, p.teeth, p.dia);
+    let tag = "";
+    if (e && row.f > e * 1.1) tag = `<span class="tag" style="color:var(--muted)">faster than motor allows</span>`;
+    else if (v.tipSpeed > p.limit) tag = `<span class="tag" style="color:var(--bad)">over</span>`;
+    return `<tr class="${row.chosen ? "chosen" : ""}"><td>${row.label}${tag}</td><td class="num">${fmt(v.rpm)}</td><td class="num">${fmt(v.tipSpeed, 1)}</td></tr>`;
+  }).join("");
+  if (e) {
+    const ev = fromFrequency(e, p.teeth, p.dia);
+    const pct = (state.f / e) * 100;
+    $("kvnote").innerHTML = `Motor no-load: <b>${fmt(ev.rpm)} RPM</b> = ${fmt(ev.tipSpeed, 1)} m/s at the tips. The reading is ${fmt(pct)}% of that` +
+      (pct > 110 ? `, which is impossible, so the tone is probably a harmonic.` : pct < 50 ? `. That's low: check the reading isn't on a subharmonic.` : `. Plausible (loaded spinners usually reach 80–95%).`);
+  } else $("kvnote").textContent = "Add motor KV and cells above to see which of these is physically possible.";
+}
+
+// ---------- spectrum plot ----------
+const FMIN = 10, FMAX = 4000;
+const fx = (f, w) => (Math.log(f / FMIN) / Math.log(FMAX / FMIN)) * w;
+const xf = (x, w) => FMIN * Math.pow(FMAX / FMIN, x / w);
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function sizeCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
+  if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { g, w: r.width, h: r.height };
+}
+function drawSpectrum(db, binHz, f) {
+  const c = $("spec"), { g, w, h } = sizeCanvas(c);
+  g.clearRect(0, 0, w, h);
+  const b = searchBand();
+  g.fillStyle = css("--band"); g.fillRect(fx(b.lo, w), 0, fx(b.hi, w) - fx(b.lo, w), h);
+  g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.font = "11px JetBrains Mono, monospace"; g.lineWidth = 1;
+  for (const t of [20, 50, 100, 200, 500, 1000, 2000]) {
+    const x = Math.round(fx(t, w)) + 0.5;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+    g.fillText(t >= 1000 ? `${t / 1000}k` : `${t}`, x + 3, h - 5);
+  }
+  if (!db) { g.fillText("Hz", w - 20, h - 5); return; }
+  let top = -Infinity;
+  const i0 = Math.floor(FMIN / binHz), i1 = Math.min(db.length - 1, Math.ceil(FMAX / binHz));
+  for (let i = i0; i <= i1; i++) if (db[i] > top) top = db[i];
+  const lo = top - 80, y = (v) => h - 16 - ((Math.max(lo, v) - lo) / (top + 5 - lo)) * (h - 22);
+  g.strokeStyle = css("--trace"); g.lineWidth = 1.2; g.beginPath();
+  // one point per pixel column (max of bins inside), so dense high bins don't alias
+  let started = false;
+  for (let px = 0; px < w; px++) {
+    const a = Math.max(1, Math.floor(xf(px, w) / binHz)), bb = Math.max(a, Math.floor(xf(px + 1, w) / binHz));
+    let m = -Infinity; for (let i = a; i <= bb && i < db.length; i++) m = Math.max(m, db[i]);
+    if (!isFinite(m)) continue;
+    started ? g.lineTo(px, y(m)) : (g.moveTo(px, y(m)), (started = true));
+  }
+  g.stroke();
+  if (f) {
+    g.strokeStyle = css("--accent");
+    for (let k = 1; k <= 4; k++) {
+      const x = fx(f * k, w); if (x > w) break;
+      g.setLineDash(k === 1 ? [] : [3, 4]); g.lineWidth = k === 1 ? 2 : 1;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - 16); g.stroke();
+    }
+    g.setLineDash([]); g.fillStyle = css("--accent"); g.font = "bold 12px JetBrains Mono, monospace";
+    const x = fx(f, w), label = `${f.toFixed(1)} Hz`;
+    g.fillText(label, Math.min(x + 5, w - g.measureText(label).width - 4), 14);
+  }
+}
+$("spec").addEventListener("click", (ev) => {
+  const r = ev.currentTarget.getBoundingClientRect();
+  const f = xf(ev.clientX - r.left, r.width);
+  state.band = { lo: f / 1.25, hi: f * 1.25 };
+  if (state.rec) analyseRecording(); else if (state.lastDb) redetectStatic();
+  render();
+});
+$("resetband").addEventListener("click", () => { state.band = null; if (state.rec) analyseRecording(); render(); });
+function redetectStatic() {
+  const b = searchBand(), res = detectFundamental(state.lastDb, state.lastBinHz, b.lo, b.hi);
+  state.f = res ? res.f : null;
+  drawSpectrum(state.lastDb, state.lastBinHz, state.f);
+}
+
+// ---------- live listening ----------
+async function startListening() {
+  $("micmsg").classList.add("hidden");
+  let stream;
+  try {
+    // Noise suppression and AGC treat a steady spinner tone as noise and remove it.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) {
+    showMsg(location.protocol === "file:" ? "Browsers block the microphone on file:// pages. Open the GitHub Pages link instead." :
+      `Microphone unavailable: ${e.message}. Check the browser's site permissions.`);
+    return;
+  }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  const an = ctx.createAnalyser(); an.fftSize = FFT_LIVE; an.smoothingTimeConstant = 0.3;
+  src.connect(an);
+  const chunks = []; let total = 0;
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  proc.onaudioprocess = (e) => {
+    if (total > MAX_SEC * ctx.sampleRate) return stopListening();
+    const d = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(d); total += d.length;
+  };
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  state.live = { ctx, stream, an, proc, chunks, buf: new Float32Array(an.frequencyBinCount), raf: 0, t0: performance.now() };
+  state.rec = null; state.frames = null; state.liveHist = []; $("trkpanel").classList.add("hidden");
+  const btn = $("listen"); btn.textContent = "■ Stop"; btn.classList.add("rec");
+  liveLoop();
+}
+function liveLoop() {
+  const L = state.live; if (!L) return;
+  L.an.getFloatFrequencyData(L.buf);
+  for (let i = 0; i < L.buf.length; i++) if (!isFinite(L.buf[i])) L.buf[i] = -200;
+  const binHz = L.ctx.sampleRate / FFT_LIVE, b = searchBand();
+  const res = detectFundamental(L.buf, binHz, b.lo, b.hi);
+  const ok = res && res.prominence >= 10;
+  state.liveHist.push(ok ? res.f : NaN); if (state.liveHist.length > 7) state.liveHist.shift();
+  const good = state.liveHist.filter(isFinite).sort((a, c) => a - c);
+  state.f = good.length >= 4 ? good[good.length >> 1] : null;
+  state.fSource = `Live · ${((performance.now() - L.t0) / 1000).toFixed(0)} s recorded`;
+  state.lastDb = L.buf; state.lastBinHz = binHz;
+  drawSpectrum(L.buf, binHz, state.f);
+  render();
+  L.raf = requestAnimationFrame(liveLoop);
+}
+function stopListening() {
+  const L = state.live; if (!L) return;
+  state.live = null; cancelAnimationFrame(L.raf);
+  L.proc.disconnect(); L.stream.getTracks().forEach((t) => t.stop());
+  const n = L.chunks.reduce((s, c) => s + c.length, 0), samples = new Float32Array(n);
+  let o = 0; for (const c of L.chunks) { samples.set(c, o); o += c.length; }
+  const sr = L.ctx.sampleRate; L.ctx.close();
+  const btn = $("listen"); btn.textContent = "● Listen"; btn.classList.remove("rec");
+  state.rec = { samples, sr, name: "mic recording" };
+  analyseRecording();
+}
+$("listen").addEventListener("click", () => (state.live ? stopListening() : startListening()));
+
+// ---------- file upload ----------
+$("file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+  if (state.live) stopListening();
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    ctx.close();
+    const n = Math.min(buf.length, MAX_SEC * buf.sampleRate), samples = new Float32Array(n);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch); for (let i = 0; i < n; i++) samples[i] += d[i] / buf.numberOfChannels;
+    }
+    state.rec = { samples, sr: buf.sampleRate, name: file.name };
+    $("micmsg").classList.add("hidden");
+    analyseRecording(); render();
+  } catch (e) {
+    showMsg(`Couldn't decode "${file.name}". Try an mp3, m4a, wav or mp4 from a phone.`);
+  }
+});
+
+// ---------- recording analysis ----------
+function analyseRecording() {
+  const { samples, sr, name } = state.rec, b = searchBand();
+  if (samples.length < FFT_TRACK) { showMsg("Recording too short. Hold full speed for 2+ seconds."); return; }
+  state.frames = track(samples, sr, { N: FFT_TRACK, hop: HOP, fmin: b.lo, fmax: b.hi });
+  const top = sustainedMax(state.frames, 5);
+  if (top) {
+    state.f = top.f; state.sel = top.frame;
+    state.fSource = `Top sustained speed in ${name}, at ${top.t.toFixed(1)} s`;
+    $("micmsg").classList.add("hidden");
+  } else {
+    state.f = null; state.sel = null;
+    showMsg("No steady tone found. Get closer, cut background noise, or tap the spinner's peak on the spectrum.");
+  }
+  showFrame(state.sel ?? 0);
+  $("trkpanel").classList.remove("hidden");
+  drawTrack(); render();
+}
+function showFrame(i) {
+  const { samples, sr } = state.rec, fr = state.frames[i]; if (!fr) return;
+  // bigger FFT around the chosen moment for a finer-resolution picture
+  const N = 16384, start = Math.max(0, Math.min(samples.length - N, fr.start - (N - FFT_TRACK) / 2));
+  state.lastDb = spectrumDb(samples, start, N); state.lastBinHz = sr / N;
+  drawSpectrum(state.lastDb, state.lastBinHz, fr.valid ? fr.f : null);
+}
+let trackGeom = null;
+function drawTrack() {
+  const c = $("trk"), { g, w, h } = sizeCanvas(c), p = params(), fr = state.frames;
+  g.clearRect(0, 0, w, h); if (!fr || !fr.length) return;
+  const speeds = fr.map((f) => (f.valid ? fromFrequency(f.f, p.teeth, p.dia).tipSpeed : NaN));
+  const vmax = Math.max(p.limit * 1.25, ...speeds.filter(isFinite)) * 1.05;
+  const tEnd = fr[fr.length - 1].t, L = 34, B = 18;
+  const X = (t) => L + (t / tEnd) * (w - L - 8), Y = (v) => h - B - (v / vmax) * (h - B - 8);
+  trackGeom = { X, tEnd, L, w };
+  g.font = "11px JetBrains Mono, monospace"; g.fillStyle = css("--muted"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  const step = vmax > 150 ? 50 : 25;
+  for (let v = 0; v <= vmax; v += step) { const yy = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(L, yy); g.lineTo(w, yy); g.stroke(); g.fillText(v, 2, yy + 4); }
+  const tstep = tEnd > 30 ? 10 : tEnd > 8 ? 2 : 1;
+  for (let t = 0; t <= tEnd; t += tstep) g.fillText(`${t}s`, X(t) - 6, h - 4);
+  g.strokeStyle = css("--bad"); g.setLineDash([6, 4]); g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(L, Y(p.limit)); g.lineTo(w, Y(p.limit)); g.stroke(); g.setLineDash([]);
+  g.fillStyle = css("--bad"); g.fillText(`${p.limit} m/s limit`, w - 100, Y(p.limit) - 5);
+  for (let i = 0; i < fr.length; i++) {
+    if (!isFinite(speeds[i])) continue;
+    g.fillStyle = speeds[i] > p.limit ? css("--bad") : css("--trace");
+    g.beginPath(); g.arc(X(fr[i].t), Y(speeds[i]), 2, 0, 7); g.fill();
+  }
+  if (state.sel != null && fr[state.sel]) {
+    const x = X(fr[state.sel].t); g.strokeStyle = css("--accent"); g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - B); g.stroke();
+  }
+}
+$("trk").addEventListener("click", (ev) => {
+  if (!state.frames || !trackGeom) return;
+  const r = ev.currentTarget.getBoundingClientRect();
+  const t = ((ev.clientX - r.left - trackGeom.L) / (trackGeom.w - trackGeom.L - 8)) * trackGeom.tEnd;
+  let best = 0; state.frames.forEach((f, i) => { if (Math.abs(f.t - t) < Math.abs(state.frames[best].t - t)) best = i; });
+  state.sel = best; const fr = state.frames[best];
+  if (fr.valid) { state.f = fr.f; state.fSource = `Moment at ${fr.t.toFixed(1)} s (tap the highest dots for the top speed)`; }
+  showFrame(best); drawTrack(); render();
+});
+
+function showMsg(t) { const m = $("micmsg"); m.textContent = t; m.classList.remove("hidden"); }
+window.addEventListener("resize", () => { drawSpectrum(state.lastDb, state.lastBinHz, state.f); if (state.frames) drawTrack(); });
+// keep the track plot in step with diameter / limit edits
+for (const k of ["dia", "teeth", "limit"]) $(k).addEventListener("input", () => state.frames && drawTrack());
+drawSpectrum(null, 1, null); render();
+
+// #demo: a synthetic 2-tip spin-up to ~85 m/s on 300 mm, through the real analysis path
+if (location.hash === "#demo") {
+  const sr = 48000, n = sr * 4, x = new Float32Array(n), top = (85 / (Math.PI * 0.3)) * 2;
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, f = t < 0.5 ? 0 : Math.min(top, 20 + (top - 20) * (t - 0.5) / 2);
+    ph += (2 * Math.PI * f) / sr;
+    x[i] = (f ? 0.3 * (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.2 * Math.sin(3 * ph)) : 0) + 0.02 * (Math.random() * 2 - 1);
+  }
+  state.rec = { samples: x, sr, name: "demo sound" }; analyseRecording();
+}
+</script>
+</body>
+</html>
