@@ -15,4 +15,6 @@ Maths: rev/s = tone ÷ tips; tip speed = π × diameter × rev/s.
 
 ## Look
 
-Styled like the desktop it was built on: round box-drawing banner with a glitch-in reveal, single-accent colour, `❯` pointers, `label key ·` hints (space listen, f file, r reset band, t theme) and a block-character speed meter. `palettes.js` carries 17 theme presets (default `phaeton`); pick one at the bottom of the page or link `?theme=<name>`.
+A terminal UI in the browser: `term.js` is a small curses-style renderer that draws a character grid on a canvas. Like kitty, it draws box-drawing, block and braille glyphs itself, so lines always join. On top of that: a round-font banner with glitch reveal and idle tear, a row-flash boot, a typewriter header, braille spectrum and speed-trace graphs (btop style), a braille rotor that spins with the reading, a block meter with the limit marked, a blinking block cursor in the fields, and `label key ·` hints (space listen, f file, r reset band, t theme, tab/e edit fields).
+
+`palettes.js` carries 17 desktop theme presets (default `phaeton`); pick one at the bottom or link `?theme=<name>`.
