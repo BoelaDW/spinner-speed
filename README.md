@@ -12,3 +12,7 @@ Measure a combat robot spinner's tip speed from its sound. Open the page, press 
 Maths: rev/s = tone ÷ tips; tip speed = π × diameter × rev/s.
 
 `node test.mjs` runs the detector against synthetic spinner sounds.
+
+## Look
+
+Styled like the desktop it was built on: round box-drawing banner with a glitch-in reveal, single-accent colour, `❯` pointers, `label key ·` hints (space listen, f file, r reset band, t theme) and a block-character speed meter. `palettes.js` carries 17 theme presets (default `phaeton`); pick one at the bottom of the page or link `?theme=<name>`.

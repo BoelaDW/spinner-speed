@@ -3,176 +3,343 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1b1713">
 <title>Spinner Tip Speed</title>
 <meta name="description" content="Measure a combat robot spinner's tip speed from its sound, using your phone or laptop microphone.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,700;0,800;1,400&display=swap" rel="stylesheet">
 <style>
+/* phaeton defaults; replaced by the chosen preset from palettes.js */
 :root {
-  --bg: #f4f2ee; --panel: #ffffff; --ink: #1b1b1f; --muted: #6b6a70; --line: #dcd8d0;
-  --accent: #e8590c; --good: #2b8a3e; --bad: #c92a2a; --warn: #b7791f;
-  --plot-bg: #fbfaf7; --grid: #e6e2da; --trace: #1b1b1f; --band: rgba(232, 89, 12, 0.10);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #111114; --panel: #1a1a1f; --ink: #ecebe8; --muted: #9a99a0; --line: #2c2c33;
-    --accent: #ff7a2f; --good: #51cf66; --bad: #ff6b6b; --warn: #fcc419;
-    --plot-bg: #141418; --grid: #24242b; --trace: #d9d8d4; --band: rgba(255, 122, 47, 0.12);
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #111114; --panel: #1a1a1f; --ink: #ecebe8; --muted: #9a99a0; --line: #2c2c33;
-  --accent: #ff7a2f; --good: #51cf66; --bad: #ff6b6b; --warn: #fcc419;
-  --plot-bg: #141418; --grid: #24242b; --trace: #d9d8d4; --band: rgba(255, 122, 47, 0.12);
+  --bg: #1b1713; --surface: #2a241e; --sel: #3b3229; --fg: #e2d4b7; --fgv: #c9bb9d; --dim: #8c7f6a;
+  --primary: #d8a54e; --secondary: #7fa29d; --tertiary: #b9727a; --error: #d4614a; --good: #9aa05e; --warn: #d8a54e;
+  --radius: 8px;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 Inter, system-ui, sans-serif; }
-main { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-h1 { font-size: 22px; font-weight: 800; margin: 0; letter-spacing: -0.01em; }
-h1 span { color: var(--accent); }
-header p { margin: 0; color: var(--muted); }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-label { display: block; font-size: 13px; color: var(--muted); }
-input { width: 100%; margin-top: 4px; padding: 9px 10px; font: 600 17px "JetBrains Mono", monospace; color: var(--ink);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; }
-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-top: 12px; }
-details .grid { margin-top: 10px; }
-.hint { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+html { background: var(--bg); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.55 "JetBrains Mono", ui-monospace, monospace; }
+::selection { background: var(--sel); }
+main { max-width: 860px; margin: 0 auto; padding: 22px 16px 50px; }
+a { color: var(--secondary); }
 
-.readout { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; align-items: center; }
-@media (max-width: 560px) { .readout { grid-template-columns: 1fr; } }
-.big { font: 700 64px/1 "JetBrains Mono", monospace; letter-spacing: -0.03em; }
-.big small { font-size: 22px; color: var(--muted); margin-left: 6px; }
-.status { display: inline-block; margin-top: 10px; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px;
-  letter-spacing: 0.04em; border: 1.5px solid currentColor; }
-.status.ok { color: var(--good); } .status.over { color: var(--bad); } .status.idle { color: var(--muted); } .status.near { color: var(--warn); }
-.stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
-.stats dt { color: var(--muted); } .stats dd { margin: 0; font: 600 15px "JetBrains Mono", monospace; text-align: right; }
-.src { font-size: 12px; color: var(--muted); margin-top: 6px; }
+/* header, like `hello`: banner + dim info lines */
+header { display: flex; gap: 18px; align-items: center; margin-bottom: 26px; overflow: hidden; }
+pre { margin: 0; font: inherit; }
+#banner { color: var(--primary); display: block; flex: none; }
+#banner svg { height: 62px; display: block; overflow: visible; }
+.n1 { color: var(--primary); } .n2 { color: var(--secondary); } .n3 { color: var(--tertiary); }
+.info { color: var(--dim); font-size: 13px; line-height: 1.45; min-width: 0; }
+.info b { color: var(--fg); }
 
-.controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-button, .filebtn { font: 600 15px Inter, sans-serif; padding: 11px 18px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--panel); color: var(--ink); cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary.rec { background: var(--bad); border-color: var(--bad); }
-button:disabled { opacity: 0.5; cursor: default; }
-.filebtn input { display: none; }
-canvas { display: block; width: 100%; border-radius: 7px; background: var(--plot-bg); cursor: crosshair; }
+/* boxes: border with the title cut into it, corners follow the theme's rounding */
+.box { position: relative; border: 1px solid var(--dim); border-radius: var(--radius); padding: 18px 16px 14px; margin: 0 0 22px; }
+.box > .t { position: absolute; top: -0.8em; left: 12px; padding: 0 6px; background: var(--bg); color: var(--primary); font-weight: 700; }
+.box > .t::before { content: "─ "; color: var(--dim); font-weight: 400; }
+.box > .t::after { content: " ─"; color: var(--dim); font-weight: 400; }
+@media (prefers-reduced-motion: no-preference) {
+  .box, header { animation: flashin 0.2s both; animation-delay: calc(var(--i, 0) * 45ms); }
+}
+/* stylebook "flash" entrance: rows flash on, inverted for a blink */
+@keyframes flashin {
+  0% { opacity: 0; }
+  1% { opacity: 1; background: var(--fg); filter: invert(1); }
+  45% { background: var(--fg); filter: invert(1); }
+  46%, 100% { background: transparent; filter: none; }
+}
+
+/* prompt-style inputs */
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 18px; }
+.f { display: flex; align-items: center; gap: 8px; color: var(--fgv); }
+.f::before { content: "❯"; color: transparent; font-weight: 700; }
+.f:focus-within::before { color: var(--primary); }
+.f span { flex: 1; white-space: nowrap; }
+.f input { width: 6.5em; padding: 4px 8px; font: 700 15px "JetBrains Mono", monospace; color: var(--fg); text-align: right;
+  background: var(--surface); border: 1px solid transparent; border-radius: calc(var(--radius) / 2); }
+.f input:focus { outline: none; border-color: var(--primary); }
+.f input::placeholder { color: var(--dim); font-weight: 400; }
+.f i { color: var(--dim); font-style: normal; width: 2.2em; }
+.hint { color: var(--dim); font-size: 13px; margin: 10px 0 0; }
+.hint b { color: var(--fg); }
+details summary { cursor: pointer; color: var(--dim); margin-top: 12px; list-style: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary::before { content: "▸ "; color: var(--primary); }
+details[open] summary::before { content: "▾ "; }
+details .fields { margin-top: 10px; }
+
+/* readout */
+.readout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
+@media (max-width: 600px) { .readout { grid-template-columns: 1fr; } }
+#digits { color: var(--primary); display: flex; align-items: flex-end; gap: 10px; }
+#digsvg svg { height: 92px; display: block; overflow: visible; }
+#digits .u { color: var(--dim); font-size: 15px; }
+@media (max-width: 420px) { #digsvg svg { height: 72px; } #banner svg { height: 48px; } }
+.chip { display: inline-block; margin-top: 12px; padding: 1px 9px; border-radius: calc(var(--radius) / 2); font-weight: 800;
+  background: var(--dim); color: var(--bg); }
+.chip.ok { background: var(--good); } .chip.over { background: var(--error); } .chip.near { background: var(--warn); }
+#meter { margin-top: 10px; white-space: pre; color: var(--good); font-size: 15px; line-height: 1.2; overflow: hidden; }
+#meter.over { color: var(--error); } #meter.near { color: var(--warn); }
+#meter .lim { color: var(--error); } #meter .rest { color: var(--surface); } #meter .lbl { color: var(--dim); font-size: 12px; }
+.src { color: var(--dim); font-size: 12px; margin-top: 8px; }
+.stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
+.stats dt { color: var(--dim); white-space: nowrap; }
+.stats dd { margin: 0; font-weight: 700; text-align: right; white-space: nowrap; }
+
+/* key-hint chips (stylebook "trailing": label, key, dot) */
+.keys { display: flex; flex-wrap: wrap; gap: 4px 2px; margin-bottom: 12px; align-items: center; }
+.k { font: inherit; background: none; border: 0; padding: 5px 6px; color: var(--fgv); cursor: pointer; border-radius: calc(var(--radius) / 2); }
+.k:hover, .k:focus-visible { background: var(--surface); outline: none; }
+.k kbd { font: inherit; color: var(--secondary); font-weight: 700; margin-left: 6px; }
+.k::after { content: "  ·"; color: var(--dim); white-space: pre; }
+.k.rec { color: var(--error); font-weight: 700; }
+.k input { display: none; }
+#spin { color: var(--primary); font-weight: 700; display: inline-block; width: 1ch; }
+canvas { display: block; width: 100%; border-radius: calc(var(--radius) / 2); background: var(--surface); cursor: crosshair; }
 #spec { height: 230px; } #trk { height: 200px; }
-.caption { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
-.msg { padding: 10px 12px; border-radius: 7px; border: 1px solid var(--warn); color: var(--warn); font-size: 14px; margin-top: 10px; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
-th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
-td.num { font-family: "JetBrains Mono", monospace; text-align: right; }
-tr.chosen td { font-weight: 700; }
-.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid currentColor; margin-left: 6px; }
-ol { padding-left: 20px; margin: 0; } li { margin-bottom: 6px; }
+.caption { font-size: 12.5px; color: var(--dim); margin: 8px 0 0; }
+.msg { padding: 8px 10px; border-left: 3px solid var(--warn); color: var(--warn); background: var(--surface); margin-top: 10px; font-size: 13px; }
+.msg::before { content: "! "; font-weight: 800; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px; border-bottom: 1px dashed var(--surface); }
+th { color: var(--dim); font-weight: 400; font-size: 12px; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td:first-child::before { content: "  "; white-space: pre; }
+tr.chosen td { font-weight: 700; color: var(--primary); }
+tr.chosen td:first-child::before { content: "❯ "; }
+.tag { font-size: 11px; padding: 0 5px; margin-left: 6px; border-radius: 3px; background: var(--dim); color: var(--bg); font-weight: 700; white-space: nowrap; }
+.tag.bad { background: var(--error); }
+ol { padding-left: 0; margin: 0; list-style: none; counter-reset: s; }
+li { counter-increment: s; margin-bottom: 6px; padding-left: 3ch; text-indent: -3ch; color: var(--fgv); }
+li::before { content: counter(s) ". "; color: var(--primary); font-weight: 700; }
+li b { color: var(--fg); }
+
+#themes { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+#themes button { font: inherit; background: none; border: 0; color: var(--dim); padding: 3px 6px; cursor: pointer; border-radius: calc(var(--radius) / 2); }
+#themes button:hover { background: var(--surface); color: var(--fg); }
+#themes button[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
+#themes button[aria-pressed="true"]::before { content: "❯ "; }
+#themes .sw { display: inline-block; width: 0.8em; height: 0.8em; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .hidden { display: none !important; }
-footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
+footer { color: var(--dim); font-size: 12px; text-align: center; }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <h1>Spinner <span>Tip Speed</span></h1>
-    <p>Hear the weapon, get the tip speed.</p>
+  <header style="--i:0">
+    <div id="banner" role="img" aria-label="tipspeed"></div>
+    <div class="info">
+      <div><b>spinner tip speed</b></div>
+      <div>hear the weapon, get the m/s</div>
+      <div id="infotheme">phaeton</div>
+    </div>
   </header>
 
-  <section class="panel">
-    <h2>Weapon</h2>
-    <div class="grid">
-      <label>Diameter (mm)<input id="dia" type="number" inputmode="decimal" min="1" value="300"></label>
-      <label>Teeth / tips<input id="teeth" type="number" inputmode="numeric" min="1" step="1" value="2"></label>
-      <label>Tip speed limit (m/s)<input id="limit" type="number" inputmode="decimal" min="1" value="90"></label>
+  <section class="box" style="--i:1">
+    <span class="t">weapon</span>
+    <div class="fields">
+      <label class="f"><span>diameter</span><input id="dia" type="number" inputmode="decimal" min="1" value="300"><i>mm</i></label>
+      <label class="f"><span>teeth / tips</span><input id="teeth" type="number" inputmode="numeric" min="1" step="1" value="2"><i></i></label>
+      <label class="f"><span>tip limit</span><input id="limit" type="number" inputmode="decimal" min="1" value="90"><i>m/s</i></label>
     </div>
-    <p class="hint">A bar is 2 tips. A disc or drum counts its teeth. Max allowed at this diameter: <b id="maxrpm">–</b> RPM.</p>
+    <p class="hint">a bar is 2 tips; a disc or drum counts its teeth · max at this diameter <b id="maxrpm">–</b> rpm</p>
     <details id="sanity">
-      <summary>Optional: motor cross-check (catches harmonic mix-ups)</summary>
-      <div class="grid">
-        <label>Motor KV<input id="kv" type="number" inputmode="decimal" min="0" placeholder="e.g. 170"></label>
-        <label>Battery cells (S)<input id="cells" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
-        <label>Ratio (motor : weapon)<input id="ratio" type="number" inputmode="decimal" min="0" placeholder="1 = direct"></label>
+      <summary>motor cross-check (optional, catches harmonic mix-ups)</summary>
+      <div class="fields">
+        <label class="f"><span>motor kv</span><input id="kv" type="number" inputmode="decimal" min="0" placeholder="170"><i></i></label>
+        <label class="f"><span>battery cells</span><input id="cells" type="number" inputmode="numeric" min="0" placeholder="12"><i>S</i></label>
+        <label class="f"><span>ratio motor:weapon</span><input id="ratio" type="number" inputmode="decimal" min="0" placeholder="1"><i></i></label>
       </div>
-      <p class="hint">Uses 4.2 V per cell, fully charged. The reading can't be above this no-load speed, so the frequency search stops just past it. A 2:1 belt reduction is ratio 2.</p>
+      <p class="hint">4.2 V per cell (full charge). The reading can't exceed this no-load speed, so the search stops just past it. A 2:1 belt reduction is ratio 2.</p>
     </details>
   </section>
 
-  <section class="panel">
+  <section class="box" style="--i:2">
+    <span class="t">reading</span>
     <div class="readout">
       <div>
-        <div class="big" id="speed">–<small>m/s</small></div>
-        <div class="status idle" id="status">NO READING</div>
-        <div class="src" id="src">Press Listen, then spin up.</div>
+        <div id="digits" role="img"><span id="digsvg"></span><span class="u">m/s</span></div>
+        <div class="chip" id="status">NO READING</div>
+        <pre id="meter"></pre>
+        <div class="src" id="src">press listen, then spin up</div>
       </div>
       <dl class="stats">
-        <dt>Weapon RPM</dt><dd id="rpm">–</dd>
-        <dt>Tooth-pass tone</dt><dd id="hz">–</dd>
-        <dt>Headroom to limit</dt><dd id="headroom">–</dd>
-        <dt>Search band</dt><dd id="band">–</dd>
+        <dt>weapon rpm</dt><dd id="rpm">–</dd>
+        <dt>tooth-pass tone</dt><dd id="hz">–</dd>
+        <dt>headroom</dt><dd id="headroom">–</dd>
+        <dt>search band</dt><dd id="band">–</dd>
       </dl>
     </div>
   </section>
 
-  <section class="panel">
-    <div class="controls">
-      <button class="primary" id="listen">● Listen</button>
-      <label class="filebtn">Analyse a recording…<input id="file" type="file" accept="audio/*,video/*"></label>
-      <button id="resetband" class="hidden">Reset band</button>
+  <section class="box" style="--i:3">
+    <span class="t">listen</span>
+    <div class="keys">
+      <button class="k" id="listen"><span id="spin" class="hidden">|</span> <span id="listenlbl">listen</span><kbd>space</kbd></button>
+      <label class="k">analyse a recording<kbd>f</kbd><input id="file" type="file" accept="audio/*,video/*"></label>
+      <button class="k hidden" id="resetband">reset band<kbd>r</kbd></button>
+      <button class="k" id="cycletheme">theme<kbd>t</kbd></button>
     </div>
     <canvas id="spec"></canvas>
-    <p class="caption" id="speccap">Spectrum. The orange line is the detected tooth-pass tone; dotted lines are its harmonics. If it's on the wrong peak, tap the right one to search only around it.</p>
+    <p class="caption">spectrum · the solid line is the detected tooth-pass tone, dotted lines its harmonics. Tap the right peak if it picked the wrong one; it then searches only around it.</p>
     <div id="micmsg" class="msg hidden"></div>
   </section>
 
-  <section class="panel hidden" id="trkpanel">
-    <h2>Recording: tip speed over time</h2>
+  <section class="box hidden" id="trkpanel">
+    <span class="t">recording</span>
     <canvas id="trk"></canvas>
-    <p class="caption">Each dot is about 40 ms. The headline number is the highest speed held for about 0.1 s, so one glitched frame can't set it. Tap a dot to see that moment's spectrum.</p>
+    <p class="caption">tip speed over time, one dot per ~40 ms · the headline is the highest speed held for ~0.1 s, so one glitched frame can't set it · tap a dot to see that moment</p>
   </section>
 
-  <section class="panel hidden" id="altpanel">
-    <h2>Double-check the reading</h2>
-    <p class="hint" style="margin:0 0 10px">The detector assumes the loudest tone series is the tips passing. If the tone you picked is actually something else, the speed changes by a whole factor:</p>
+  <section class="box hidden" id="altpanel">
+    <span class="t">double-check</span>
+    <p class="hint" style="margin:0 0 8px">The detector assumes the loudest tone series is the tips passing. If it's something else, the speed is off by a whole factor:</p>
     <table>
-      <thead><tr><th>If the tone is…</th><th style="text-align:right">RPM</th><th style="text-align:right">Tip m/s</th></tr></thead>
+      <thead><tr><th>if the tone is…</th><th class="num">rpm</th><th class="num">tip m/s</th></tr></thead>
       <tbody id="alts"></tbody>
     </table>
     <p class="hint" id="kvnote"></p>
   </section>
 
-  <section class="panel">
-    <h2>How to get a good reading</h2>
+  <section class="box" style="--i:4">
+    <span class="t">good readings</span>
     <ol>
-      <li>Stay safe: record from outside the arena or test box. The mic picks the tone up fine from 2–3 m away.</li>
-      <li>Press <b>Listen</b> <i>before</i> spinning up, hold full throttle for 2–3 seconds, then press <b>Stop</b>. The result is the top speed it held.</li>
+      <li>Stay safe: record from outside the arena or test box. The mic hears the tone fine from 2–3 m.</li>
+      <li>Press <b>listen</b> <i>before</i> spinning up, hold full throttle 2–3 s, then <b>stop</b>. You get the top speed it held.</li>
       <li>Keep other motors and fans quiet. Drive motors make their own tones.</li>
-      <li>Phone video works too: film the spin-up, then use <b>Analyse a recording</b>.</li>
-      <li>Set the motor cross-check if you can. It stops the reading from landing on a harmonic and coming out 2× too high.</li>
+      <li>Phone video works: film the spin-up, then <b>analyse a recording</b>.</li>
+      <li>Fill in the motor cross-check if you can. It stops the reading from landing on a harmonic and coming out 2× too high.</li>
     </ol>
-    <p class="hint">Maths: revs per second = tone ÷ tips. Tip speed = π × diameter × revs per second.</p>
+    <p class="hint">rev/s = tone ÷ tips · tip speed = π × diameter × rev/s</p>
   </section>
-  <footer>Runs in your browser. Audio never leaves the device.</footer>
+
+  <section class="box" style="--i:5">
+    <span class="t">theme</span>
+    <div id="themes"></div>
+  </section>
+  <footer>runs in your browser · audio never leaves the device · <a href="https://github.com/BoelaDW/spinner-speed">source</a></footer>
 </main>
 
 <script type="module">
 import { detectFundamental, spectrumDb, track, sustainedMax, fromFrequency, maxRpmFor } from "./dsp.js";
+import { PALETTES } from "./palettes.js";
 
 const $ = (id) => document.getElementById(id);
 const FFT_LIVE = 16384, FFT_TRACK = 8192, HOP = 2048, MAX_SEC = 120;
-const state = { band: null, f: null, fSource: "", live: null, rec: null, frames: null, sel: null, liveHist: [], lastDb: null, lastBinHz: 1 };
+const state = { band: null, f: null, fSource: "", live: null, rec: null, frames: null, sel: null, liveHist: [], lastDb: null, lastBinHz: 1, theme: "phaeton" };
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- ascii: round font (from tui_kit) + matching digits ----------
+const BANNER = [
+  "╶┬╴╷╭─╮╭─╮╭─╮╭─╴╭─╴╶┬╮",
+  " │ │├─╯╰─╮├─╯├╴ ├╴  ││",
+  " ╵ ╵╵  ╰─╯╵  ╰─╴╰─╴╶┴╯",
+];
+const DIG = {
+  "0": ["╭─╮", "│ │", "╰─╯"], "1": ["╶┐ ", " │ ", "╶┴╴"], "2": ["╭─╮", "╭─╯", "╰─╴"], "3": ["╶─╮", "╶─┤", "╶─╯"],
+  "4": ["╷ ╷", "╰─┤", "  ╵"], "5": ["╭─╴", "╰─╮", "╶─╯"], "6": ["╭─╴", "├─╮", "╰─╯"], "7": ["╶─╮", "  │", "  ╵"],
+  "8": ["╭─╮", "├─┤", "╰─╯"], "9": ["╭─╮", "╰─┤", "╶─╯"], ".": [" ", " ", "▪"], "-": ["   ", "╶─╴", "   "],
+};
+const bigText = (s) => [0, 1, 2].map((r) => [...s].map((ch) => (DIG[ch] || DIG["-"])[r]).join(" "));
+const NOISE = "░▒▓<>/\\|*+#%=~01";
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+// Box-drawing glyphs drawn as strokes that fill the whole cell, like kitty does,
+// so they always join (font glyphs leave gaps between rows in a browser).
+const CW = 10, CH = 21;
+const ARMS = {   // u d l r, + round corner
+  "─": "lr", "│": "ud", "├": "udr", "┤": "udl", "┬": "lrd", "┴": "lru", "┼": "udlr", "┐": "ld", "┌": "rd", "┘": "lu", "└": "ru",
+  "╶": "r", "╴": "l", "╷": "d", "╵": "u", "╭": "dr*", "╮": "dl*", "╯": "ul*", "╰": "ur*",
+};
+function cellPath(ch, x, y) {
+  const a = ARMS[ch]; if (!a) return "";
+  const cx = x + CW / 2, cy = y + CH / 2, r = CW / 2;
+  const end = { u: [cx, y], d: [cx, y + CH], l: [x, cy], r: [x + CW, cy] };
+  if (a.endsWith("*")) {   // rounded corner: vertical arm, quarter arc, horizontal arm
+    const v = a[0], hz = a[1], vy = v === "u" ? cy - r : cy + r, hx = hz === "l" ? cx - r : cx + r;
+    const sweep = (v === "d") === (hz === "r") ? 1 : 0;
+    return `M${end[v]}L${cx},${vy}A${r},${r} 0 0 ${sweep} ${hx},${cy}L${end[hz]}`;
+  }
+  return [...a].map((k) => `M${cx},${cy}L${end[k]}`).join("");
+}
+// rows: arrays of strings or [char, noiseClass] pairs; cols fixes the viewBox width
+function boxSvg(rows, cols, stroke = 2.4) {
+  let d = "", txt = "";
+  rows.forEach((row, r) => [...row].forEach((c, i) => {
+    const [ch, n] = Array.isArray(c) ? c : [c, 0], x = i * CW, y = r * CH;
+    if (ch === " ") return;
+    if (ch === "▪") txt += `<rect x="${x + 2.5}" y="${y + CH - 7.5}" width="5" height="5"/>`;
+    else if (ARMS[ch]) d += cellPath(ch, x, y);
+    else txt += `<text x="${x + CW / 2}" y="${y + CH * 0.72}" class="n${n}">${esc(ch)}</text>`;
+  }));
+  return `<svg viewBox="0 0 ${cols * CW} ${rows.length * CH}" fill="currentColor" font-family="JetBrains Mono, monospace" font-size="16" font-weight="700" text-anchor="middle" aria-hidden="true">` +
+    `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="square"/>${txt}</svg>`;
+}
+const widest = (lines) => Math.max(...lines.map((l) => [...l].length));
+
+// stylebook "glitch" reveal: rows tear sideways and fill with noise, then lock in
+function glitchIn(el, lines, dur = 600) {
+  const cols = widest(lines), done = () => (el.innerHTML = boxSvg(lines, cols));
+  if (reduced) return done();
+  const t0 = performance.now();
+  (function frame(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    if (p >= 1) return done();
+    const k = Math.round((1 - p) * 7);
+    const rows = lines.map((l) => {
+      const row = Array(Math.floor(Math.random() * (k + 1))).fill(" ");
+      for (const ch of l) row.push(ch !== " " && Math.random() < (1 - p) * 0.5
+        ? [NOISE[Math.floor(Math.random() * NOISE.length)], 1 + Math.floor(Math.random() * 3)] : ch);
+      return row;
+    });
+    el.innerHTML = boxSvg(rows, cols);
+    requestAnimationFrame(frame);
+  })(t0);
+}
+// stylebook idle "glitch": now and then one banner row tears for a blink
+function idleGlitch() {
+  setTimeout(() => {
+    if (!reduced && !document.hidden) {
+      const r = Math.floor(Math.random() * 3), off = 1 + Math.floor(Math.random() * 2), cols = widest(BANNER);
+      $("banner").innerHTML = boxSvg(BANNER.map((l, i) => (i === r ? " ".repeat(off) + l : l)), cols);
+      setTimeout(() => ($("banner").innerHTML = boxSvg(BANNER, cols)), 110);
+    }
+    idleGlitch();
+  }, 4000 + Math.random() * 5000);
+}
+
+// ---------- theme ----------
+const themeNames = Object.keys(PALETTES);
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function applyTheme(name) {
+  if (!PALETTES[name]) name = "phaeton";
+  const P = PALETTES[name], s = document.documentElement.style;
+  for (const k of ["bg", "surface", "sel", "fg", "fgv", "dim", "primary", "secondary", "tertiary", "error", "good", "warn"]) s.setProperty(`--${k}`, P[k]);
+  s.setProperty("--radius", `${P.round}px`);
+  s.colorScheme = P.mode;
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", P.bg);
+  state.theme = name; store.set("spinner-theme", name);
+  $("infotheme").textContent = `${name} · ${new Date().toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short" })}`;
+  document.querySelectorAll("#themes button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.name === name));
+  redrawPlots();
+}
+$("themes").innerHTML = themeNames.map((n) =>
+  `<button data-name="${n}" aria-pressed="false"><span class="sw" style="background:${PALETTES[n].primary}"></span>${n}</button>`).join("");
+$("themes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) applyTheme(b.dataset.name); });
+const cycleTheme = () => applyTheme(themeNames[(themeNames.indexOf(state.theme) + 1) % themeNames.length]);
+$("cycletheme").addEventListener("click", cycleTheme);
 
 // ---------- inputs ----------
 const fields = ["dia", "teeth", "limit", "kv", "cells", "ratio"];
-try {
-  const saved = JSON.parse(localStorage.getItem("spinner-speed") || "{}");
-  for (const k of fields) if (saved[k] != null && saved[k] !== "") $(k).value = saved[k];
-  if (saved.kv) $("sanity").open = true;
-} catch {}
+const saved = store.get("spinner-speed", {});
+for (const k of fields) if (saved[k] != null && saved[k] !== "") $(k).value = saved[k];
+if (saved.kv) $("sanity").open = true;
 const num = (id) => { const v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : null; };
 const params = () => ({ dia: num("dia") || 300, teeth: Math.max(1, Math.round(num("teeth") || 2)), limit: num("limit") || 90,
   kv: num("kv"), cells: num("cells"), ratio: num("ratio") || 1 });
@@ -188,91 +355,109 @@ function searchBand() {
   return { lo: 15, hi: 1500 };
 }
 for (const k of fields) $(k).addEventListener("input", () => {
-  try { localStorage.setItem("spinner-speed", JSON.stringify(Object.fromEntries(fields.map((f) => [f, $(f).value])))); } catch {}
-  if (state.rec && (k === "kv" || k === "cells" || k === "ratio" || k === "teeth")) analyseRecording();
+  store.set("spinner-speed", Object.fromEntries(fields.map((f) => [f, $(f).value])));
+  if (state.rec && ["kv", "cells", "ratio", "teeth"].includes(k)) analyseRecording();
+  else if (state.frames) drawTrack();
   render();
 });
 
 // ---------- readout ----------
 const fmt = (v, d = 0) => (v == null || !isFinite(v) ? "–" : v.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
-function render() {
+let shownDigits = "";
+function setDigits(text, animate) {
+  if (text === shownDigits) return;
+  shownDigits = text;
+  $("digits").setAttribute("aria-label", `${text} m/s`);
+  if (animate) glitchIn($("digsvg"), bigText(text), 350);
+  else $("digsvg").innerHTML = boxSvg(bigText(text), widest(bigText(text)));
+}
+// stylebook "blocks" loader as a speed meter: eighth blocks, limit marked at 80% of the width
+function meter(v, limit) {
+  const W = 30, LIM = Math.round(W / 1.25), cells = Math.max(0, Math.min(W, (v / (limit * 1.25)) * W));
+  const E = " ▏▎▍▌▋▊▉", full = Math.floor(cells), part = Math.floor((cells - full) * 8);
+  const bar = ("█".repeat(full) + (full < W && part ? E[part] : "")).padEnd(W, " ");
+  const seg = (a, b) => [...bar.slice(a, b)].map((c) => (c === " " ? '<span class="rest">░</span>' : c)).join("");
+  return `${seg(0, LIM)}<span class="lim">┃</span>${seg(LIM, W)}\n<span class="lbl">${"0".padEnd(LIM, " ")}${limit}</span>`;
+}
+function render(animate = false) {
   const p = params(), b = searchBand();
   $("maxrpm").textContent = fmt(maxRpmFor(p.limit, p.dia));
-  $("band").textContent = `${fmt(b.lo)}–${fmt(b.hi)} Hz${state.band ? " (manual)" : ""}`;
+  $("band").textContent = `${fmt(b.lo)}–${fmt(b.hi)} Hz${state.band ? " ✎" : ""}`;
   $("resetband").classList.toggle("hidden", !state.band);
-  const st = $("status");
+  const st = $("status"), m = $("meter");
   if (state.f == null) {
-    $("speed").innerHTML = "–<small>m/s</small>";
+    setDigits("--.-", false);
     ["rpm", "hz", "headroom"].forEach((id) => ($(id).textContent = "–"));
-    st.className = "status idle"; st.textContent = "NO READING";
+    st.className = "chip"; st.textContent = "NO READING";
+    m.className = ""; m.innerHTML = meter(0, p.limit);
     $("altpanel").classList.add("hidden");
     return;
   }
   const r = fromFrequency(state.f, p.teeth, p.dia);
-  $("speed").innerHTML = `${fmt(r.tipSpeed, 1)}<small>m/s</small>`;
+  setDigits(r.tipSpeed.toFixed(1), animate);
   $("rpm").textContent = fmt(r.rpm);
   $("hz").textContent = `${fmt(state.f, 1)} Hz`;
   const head = p.limit - r.tipSpeed;
-  $("headroom").textContent = `${head >= 0 ? "" : "−"}${fmt(Math.abs(head), 1)} m/s`;
-  if (r.tipSpeed > p.limit) { st.className = "status over"; st.textContent = `OVER ${fmt(p.limit)} m/s LIMIT`; }
-  else if (r.tipSpeed > p.limit * 0.95) { st.className = "status near"; st.textContent = "UNDER, BUT WITHIN 5%"; }
-  else { st.className = "status ok"; st.textContent = `UNDER ${fmt(p.limit)} m/s`; }
+  $("headroom").textContent = `${head >= 0 ? "+" : "−"}${fmt(Math.abs(head), 1)} m/s`;
+  const cls = r.tipSpeed > p.limit ? "over" : r.tipSpeed > p.limit * 0.95 ? "near" : "ok";
+  st.className = `chip ${cls}`;
+  st.textContent = { over: `OVER ${fmt(p.limit)} m/s`, near: "UNDER · WITHIN 5%", ok: `UNDER ${fmt(p.limit)} m/s` }[cls];
+  m.className = cls; m.innerHTML = meter(r.tipSpeed, p.limit);
   $("src").textContent = state.fSource;
-  renderAlts(p, r);
+  renderAlts(p);
 }
-function renderAlts(p, r) {
+function renderAlts(p) {
   $("altpanel").classList.remove("hidden");
   const e = expectedToothHz();
   const rows = [
-    { label: "the tips passing (assumed)", f: state.f, chosen: true },
-    { label: "once per revolution (imbalance)", f: state.f * p.teeth },
-    { label: "a 2nd harmonic of the tips", f: state.f / 2 },
+    { label: "the tips passing", f: state.f, chosen: true },
+    { label: "once per rev (imbalance)", f: state.f * p.teeth },
+    { label: "2nd harmonic of the tips", f: state.f / 2 },
   ];
   if (p.teeth === 1) rows.splice(1, 1);
   $("alts").innerHTML = rows.map((row) => {
     const v = fromFrequency(row.f, p.teeth, p.dia);
     let tag = "";
-    if (e && row.f > e * 1.1) tag = `<span class="tag" style="color:var(--muted)">faster than motor allows</span>`;
-    else if (v.tipSpeed > p.limit) tag = `<span class="tag" style="color:var(--bad)">over</span>`;
+    if (e && row.f > e * 1.1) tag = `<span class="tag">impossible</span>`;
+    else if (v.tipSpeed > p.limit) tag = `<span class="tag bad">over</span>`;
     return `<tr class="${row.chosen ? "chosen" : ""}"><td>${row.label}${tag}</td><td class="num">${fmt(v.rpm)}</td><td class="num">${fmt(v.tipSpeed, 1)}</td></tr>`;
   }).join("");
   if (e) {
-    const ev = fromFrequency(e, p.teeth, p.dia);
-    const pct = (state.f / e) * 100;
-    $("kvnote").innerHTML = `Motor no-load: <b>${fmt(ev.rpm)} RPM</b> = ${fmt(ev.tipSpeed, 1)} m/s at the tips. The reading is ${fmt(pct)}% of that` +
-      (pct > 110 ? `, which is impossible, so the tone is probably a harmonic.` : pct < 50 ? `. That's low: check the reading isn't on a subharmonic.` : `. Plausible (loaded spinners usually reach 80–95%).`);
-  } else $("kvnote").textContent = "Add motor KV and cells above to see which of these is physically possible.";
+    const ev = fromFrequency(e, p.teeth, p.dia), pct = (state.f / e) * 100;
+    $("kvnote").innerHTML = `motor no-load <b>${fmt(ev.rpm)} rpm</b> = ${fmt(ev.tipSpeed, 1)} m/s at the tips · reading is ${fmt(pct)}% of that` +
+      (pct > 110 ? ". Impossible, so the tone is probably a harmonic." : pct < 50 ? ". Low; check it isn't a subharmonic." : ". Plausible (loaded spinners reach 80–95%).");
+  } else $("kvnote").textContent = "add motor kv and cells above to see which of these is physically possible";
 }
 
-// ---------- spectrum plot ----------
+// ---------- plots ----------
 const FMIN = 10, FMAX = 4000;
 const fx = (f, w) => (Math.log(f / FMIN) / Math.log(FMAX / FMIN)) * w;
 const xf = (x, w) => FMIN * Math.pow(FMAX / FMIN, x / w);
-function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const MONO = "11px JetBrains Mono, monospace";
 function sizeCanvas(c) {
   const dpr = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
-  if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+  if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
   const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { g, w: r.width, h: r.height };
 }
 function drawSpectrum(db, binHz, f) {
   const c = $("spec"), { g, w, h } = sizeCanvas(c);
   g.clearRect(0, 0, w, h);
-  const b = searchBand();
-  g.fillStyle = css("--band"); g.fillRect(fx(b.lo, w), 0, fx(b.hi, w) - fx(b.lo, w), h);
-  g.strokeStyle = css("--grid"); g.fillStyle = css("--muted"); g.font = "11px JetBrains Mono, monospace"; g.lineWidth = 1;
+  const b = searchBand(), prim = css("--primary");
+  g.fillStyle = hexA(prim, 0.1); g.fillRect(fx(b.lo, w), 0, fx(b.hi, w) - fx(b.lo, w), h);
+  g.strokeStyle = hexA(css("--dim"), 0.35); g.fillStyle = css("--dim"); g.font = MONO; g.lineWidth = 1;
   for (const t of [20, 50, 100, 200, 500, 1000, 2000]) {
     const x = Math.round(fx(t, w)) + 0.5;
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
-    g.fillText(t >= 1000 ? `${t / 1000}k` : `${t}`, x + 3, h - 5);
+    g.setLineDash([2, 3]); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - 16); g.stroke(); g.setLineDash([]);
+    g.fillText(t >= 1000 ? `${t / 1000}k` : `${t}`, x + 3, h - 4);
   }
-  if (!db) { g.fillText("Hz", w - 20, h - 5); return; }
+  if (!db) { g.fillText("Hz", w - 20, h - 4); g.fillText("waiting for sound…", 10, 18); return; }
   let top = -Infinity;
-  const i0 = Math.floor(FMIN / binHz), i1 = Math.min(db.length - 1, Math.ceil(FMAX / binHz));
-  for (let i = i0; i <= i1; i++) if (db[i] > top) top = db[i];
-  const lo = top - 80, y = (v) => h - 16 - ((Math.max(lo, v) - lo) / (top + 5 - lo)) * (h - 22);
-  g.strokeStyle = css("--trace"); g.lineWidth = 1.2; g.beginPath();
-  // one point per pixel column (max of bins inside), so dense high bins don't alias
+  const i1 = Math.min(db.length - 1, Math.ceil(FMAX / binHz));
+  for (let i = Math.floor(FMIN / binHz); i <= i1; i++) if (db[i] > top) top = db[i];
+  const lo = top - 80, y = (v) => h - 18 - ((Math.max(lo, v) - lo) / (top + 5 - lo)) * (h - 26);
+  g.strokeStyle = css("--fg"); g.lineWidth = 1.2; g.beginPath();
   let started = false;
   for (let px = 0; px < w; px++) {
     const a = Math.max(1, Math.floor(xf(px, w) / binHz)), bb = Math.max(a, Math.floor(xf(px + 1, w) / binHz));
@@ -282,25 +467,25 @@ function drawSpectrum(db, binHz, f) {
   }
   g.stroke();
   if (f) {
-    g.strokeStyle = css("--accent");
+    g.strokeStyle = prim;
     for (let k = 1; k <= 4; k++) {
       const x = fx(f * k, w); if (x > w) break;
       g.setLineDash(k === 1 ? [] : [3, 4]); g.lineWidth = k === 1 ? 2 : 1;
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - 16); g.stroke();
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - 18); g.stroke();
     }
-    g.setLineDash([]); g.fillStyle = css("--accent"); g.font = "bold 12px JetBrains Mono, monospace";
-    const x = fx(f, w), label = `${f.toFixed(1)} Hz`;
-    g.fillText(label, Math.min(x + 5, w - g.measureText(label).width - 4), 14);
+    g.setLineDash([]); g.fillStyle = prim; g.font = "bold 12px JetBrains Mono, monospace";
+    const x = fx(f, w), label = `❯ ${f.toFixed(1)} Hz`;
+    g.fillText(label, Math.min(x + 5, w - g.measureText(label).width - 4), 15);
   }
 }
 $("spec").addEventListener("click", (ev) => {
-  const r = ev.currentTarget.getBoundingClientRect();
-  const f = xf(ev.clientX - r.left, r.width);
+  const r = ev.currentTarget.getBoundingClientRect(), f = xf(ev.clientX - r.left, r.width);
   state.band = { lo: f / 1.25, hi: f * 1.25 };
   if (state.rec) analyseRecording(); else if (state.lastDb) redetectStatic();
   render();
 });
-$("resetband").addEventListener("click", () => { state.band = null; if (state.rec) analyseRecording(); render(); });
+function resetBand() { state.band = null; if (state.rec) analyseRecording(); render(); }
+$("resetband").addEventListener("click", resetBand);
 function redetectStatic() {
   const b = searchBand(), res = detectFundamental(state.lastDb, state.lastBinHz, b.lo, b.hi);
   state.f = res ? res.f : null;
@@ -308,6 +493,7 @@ function redetectStatic() {
 }
 
 // ---------- live listening ----------
+const SPIN = "|/-\\";
 async function startListening() {
   $("micmsg").classList.add("hidden");
   let stream;
@@ -315,8 +501,8 @@ async function startListening() {
     // Noise suppression and AGC treat a steady spinner tone as noise and remove it.
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   } catch (e) {
-    showMsg(location.protocol === "file:" ? "Browsers block the microphone on file:// pages. Open the GitHub Pages link instead." :
-      `Microphone unavailable: ${e.message}. Check the browser's site permissions.`);
+    showMsg(location.protocol === "file:" ? "browsers block the mic on file:// pages; open the GitHub Pages link instead" :
+      `microphone unavailable: ${e.message}. Check the browser's site permissions.`);
     return;
   }
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -334,20 +520,22 @@ async function startListening() {
   src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
   state.live = { ctx, stream, an, proc, chunks, buf: new Float32Array(an.frequencyBinCount), raf: 0, t0: performance.now() };
   state.rec = null; state.frames = null; state.liveHist = []; $("trkpanel").classList.add("hidden");
-  const btn = $("listen"); btn.textContent = "■ Stop"; btn.classList.add("rec");
+  $("listen").classList.add("rec"); $("spin").classList.remove("hidden");
   liveLoop();
 }
 function liveLoop() {
   const L = state.live; if (!L) return;
+  const secs = (performance.now() - L.t0) / 1000;
+  $("spin").textContent = SPIN[Math.floor(secs * 8) % 4];
+  $("listenlbl").textContent = `rec ${secs.toFixed(1)}s · stop`;
   L.an.getFloatFrequencyData(L.buf);
   for (let i = 0; i < L.buf.length; i++) if (!isFinite(L.buf[i])) L.buf[i] = -200;
   const binHz = L.ctx.sampleRate / FFT_LIVE, b = searchBand();
   const res = detectFundamental(L.buf, binHz, b.lo, b.hi);
-  const ok = res && res.prominence >= 10;
-  state.liveHist.push(ok ? res.f : NaN); if (state.liveHist.length > 7) state.liveHist.shift();
+  state.liveHist.push(res && res.prominence >= 10 ? res.f : NaN); if (state.liveHist.length > 7) state.liveHist.shift();
   const good = state.liveHist.filter(isFinite).sort((a, c) => a - c);
   state.f = good.length >= 4 ? good[good.length >> 1] : null;
-  state.fSource = `Live · ${((performance.now() - L.t0) / 1000).toFixed(0)} s recorded`;
+  state.fSource = `live · ${secs.toFixed(0)} s recorded`;
   state.lastDb = L.buf; state.lastBinHz = binHz;
   drawSpectrum(L.buf, binHz, state.f);
   render();
@@ -360,11 +548,12 @@ function stopListening() {
   const n = L.chunks.reduce((s, c) => s + c.length, 0), samples = new Float32Array(n);
   let o = 0; for (const c of L.chunks) { samples.set(c, o); o += c.length; }
   const sr = L.ctx.sampleRate; L.ctx.close();
-  const btn = $("listen"); btn.textContent = "● Listen"; btn.classList.remove("rec");
+  $("listen").classList.remove("rec"); $("spin").classList.add("hidden"); $("listenlbl").textContent = "listen";
   state.rec = { samples, sr, name: "mic recording" };
-  analyseRecording();
+  analyseRecording(true);
 }
-$("listen").addEventListener("click", () => (state.live ? stopListening() : startListening()));
+const toggleListen = () => (state.live ? stopListening() : startListening());
+$("listen").addEventListener("click", toggleListen);
 
 // ---------- file upload ----------
 $("file").addEventListener("change", async (ev) => {
@@ -380,33 +569,32 @@ $("file").addEventListener("change", async (ev) => {
     }
     state.rec = { samples, sr: buf.sampleRate, name: file.name };
     $("micmsg").classList.add("hidden");
-    analyseRecording(); render();
-  } catch (e) {
-    showMsg(`Couldn't decode "${file.name}". Try an mp3, m4a, wav or mp4 from a phone.`);
+    analyseRecording(true);
+  } catch {
+    showMsg(`couldn't decode "${file.name}"; try an mp3, m4a, wav or a phone mp4`);
   }
 });
 
 // ---------- recording analysis ----------
-function analyseRecording() {
+function analyseRecording(animate = false) {
   const { samples, sr, name } = state.rec, b = searchBand();
-  if (samples.length < FFT_TRACK) { showMsg("Recording too short. Hold full speed for 2+ seconds."); return; }
+  if (samples.length < FFT_TRACK) { showMsg("recording too short; hold full speed for 2+ seconds"); return; }
   state.frames = track(samples, sr, { N: FFT_TRACK, hop: HOP, fmin: b.lo, fmax: b.hi });
   const top = sustainedMax(state.frames, 5);
   if (top) {
     state.f = top.f; state.sel = top.frame;
-    state.fSource = `Top sustained speed in ${name}, at ${top.t.toFixed(1)} s`;
+    state.fSource = `top sustained speed · ${name} @ ${top.t.toFixed(1)} s`;
     $("micmsg").classList.add("hidden");
   } else {
     state.f = null; state.sel = null;
-    showMsg("No steady tone found. Get closer, cut background noise, or tap the spinner's peak on the spectrum.");
+    showMsg("no steady tone found; get closer, cut background noise, or tap the spinner's peak on the spectrum");
   }
-  showFrame(state.sel ?? 0);
   $("trkpanel").classList.remove("hidden");
-  drawTrack(); render();
+  showFrame(state.sel ?? 0);
+  drawTrack(); render(animate);
 }
 function showFrame(i) {
   const { samples, sr } = state.rec, fr = state.frames[i]; if (!fr) return;
-  // bigger FFT around the chosen moment for a finer-resolution picture
   const N = 16384, start = Math.max(0, Math.min(samples.length - N, fr.start - (N - FFT_TRACK) / 2));
   state.lastDb = spectrumDb(samples, start, N); state.lastBinHz = sr / N;
   drawSpectrum(state.lastDb, state.lastBinHz, fr.valid ? fr.f : null);
@@ -419,22 +607,28 @@ function drawTrack() {
   const vmax = Math.max(p.limit * 1.25, ...speeds.filter(isFinite)) * 1.05;
   const tEnd = fr[fr.length - 1].t, L = 34, B = 18;
   const X = (t) => L + (t / tEnd) * (w - L - 8), Y = (v) => h - B - (v / vmax) * (h - B - 8);
-  trackGeom = { X, tEnd, L, w };
-  g.font = "11px JetBrains Mono, monospace"; g.fillStyle = css("--muted"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  trackGeom = { L, w, tEnd };
+  g.font = MONO; g.fillStyle = css("--dim"); g.strokeStyle = hexA(css("--dim"), 0.35); g.lineWidth = 1;
   const step = vmax > 150 ? 50 : 25;
-  for (let v = 0; v <= vmax; v += step) { const yy = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(L, yy); g.lineTo(w, yy); g.stroke(); g.fillText(v, 2, yy + 4); }
+  for (let v = 0; v <= vmax; v += step) {
+    const yy = Math.round(Y(v)) + 0.5;
+    g.setLineDash([2, 3]); g.beginPath(); g.moveTo(L, yy); g.lineTo(w, yy); g.stroke(); g.setLineDash([]);
+    g.fillText(v, 4, yy + 4);
+  }
   const tstep = tEnd > 30 ? 10 : tEnd > 8 ? 2 : 1;
   for (let t = 0; t <= tEnd; t += tstep) g.fillText(`${t}s`, X(t) - 6, h - 4);
-  g.strokeStyle = css("--bad"); g.setLineDash([6, 4]); g.lineWidth = 1.5;
+  const err = css("--error");
+  g.strokeStyle = err; g.setLineDash([6, 4]); g.lineWidth = 1.5;
   g.beginPath(); g.moveTo(L, Y(p.limit)); g.lineTo(w, Y(p.limit)); g.stroke(); g.setLineDash([]);
-  g.fillStyle = css("--bad"); g.fillText(`${p.limit} m/s limit`, w - 100, Y(p.limit) - 5);
+  g.fillStyle = err; g.fillText(`${p.limit} m/s limit`, w - 110, Y(p.limit) - 5);
+  const fg = css("--fg"), prim = css("--primary");
   for (let i = 0; i < fr.length; i++) {
     if (!isFinite(speeds[i])) continue;
-    g.fillStyle = speeds[i] > p.limit ? css("--bad") : css("--trace");
+    g.fillStyle = speeds[i] > p.limit ? err : fg;
     g.beginPath(); g.arc(X(fr[i].t), Y(speeds[i]), 2, 0, 7); g.fill();
   }
   if (state.sel != null && fr[state.sel]) {
-    const x = X(fr[state.sel].t); g.strokeStyle = css("--accent"); g.lineWidth = 1.5;
+    const x = X(fr[state.sel].t); g.strokeStyle = prim; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h - B); g.stroke();
   }
 }
@@ -444,15 +638,32 @@ $("trk").addEventListener("click", (ev) => {
   const t = ((ev.clientX - r.left - trackGeom.L) / (trackGeom.w - trackGeom.L - 8)) * trackGeom.tEnd;
   let best = 0; state.frames.forEach((f, i) => { if (Math.abs(f.t - t) < Math.abs(state.frames[best].t - t)) best = i; });
   state.sel = best; const fr = state.frames[best];
-  if (fr.valid) { state.f = fr.f; state.fSource = `Moment at ${fr.t.toFixed(1)} s (tap the highest dots for the top speed)`; }
+  if (fr.valid) { state.f = fr.f; state.fSource = `moment @ ${fr.t.toFixed(1)} s · tap the highest dots for the top speed`; }
   showFrame(best); drawTrack(); render();
 });
 
 function showMsg(t) { const m = $("micmsg"); m.textContent = t; m.classList.remove("hidden"); }
-window.addEventListener("resize", () => { drawSpectrum(state.lastDb, state.lastBinHz, state.f); if (state.frames) drawTrack(); });
-// keep the track plot in step with diameter / limit edits
-for (const k of ["dia", "teeth", "limit"]) $(k).addEventListener("input", () => state.frames && drawTrack());
-drawSpectrum(null, 1, null); render();
+function redrawPlots() {
+  const fr = state.frames?.[state.sel];
+  drawSpectrum(state.lastDb, state.lastBinHz, state.live || !fr ? state.f : fr.valid ? fr.f : null);
+  if (state.frames) drawTrack();
+}
+window.addEventListener("resize", redrawPlots);
+
+// keyboard: space listen/stop · f file · r reset band · t theme
+addEventListener("keydown", (e) => {
+  if (e.target.matches("input") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " ") { e.preventDefault(); toggleListen(); }
+  else if (e.key === "f") $("file").click();
+  else if (e.key === "r" && state.band) resetBand();
+  else if (e.key === "t") cycleTheme();
+});
+
+// ---------- start ----------
+applyTheme(new URLSearchParams(location.search).get("theme") || store.get("spinner-theme", "phaeton"));
+glitchIn($("banner"), BANNER, 650);
+setTimeout(idleGlitch, 1500);
+render();
 
 // #demo: a synthetic 2-tip spin-up to ~85 m/s on 300 mm, through the real analysis path
 if (location.hash === "#demo") {
@@ -463,7 +674,7 @@ if (location.hash === "#demo") {
     ph += (2 * Math.PI * f) / sr;
     x[i] = (f ? 0.3 * (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.2 * Math.sin(3 * ph)) : 0) + 0.02 * (Math.random() * 2 - 1);
   }
-  state.rec = { samples: x, sr, name: "demo sound" }; analyseRecording();
+  state.rec = { samples: x, sr, name: "demo sound" }; analyseRecording(true);
 }
 </script>
 </body>
